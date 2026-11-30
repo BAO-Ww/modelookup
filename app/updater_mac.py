@@ -2,8 +2,15 @@
 """Mac 自更新（2026-10-11 Mac 端新增，与 updater.py 的 Windows 链平行，Windows 代码零改动）。
 
 链路：worker /appcheck?plat=mac → /appdl?tag=X&plat=mac 下 ModelLookup-mac-*.zip →
-ditto 解压到 /tmp staging → 独立 bash 帮助进程（detach，不依赖父子关系）：
-    等 2 秒 → pkill 旧实例 → 删旧 .app → ditto 新 .app 到位 → xattr 清属性 → open 新版
+ditto 解压到 /tmp staging → 独立 bash 帮助进程：
+    等 2 秒 → pkill 旧实例 → 挪旧 .app 为 .old → ditto 新 .app 到位 → xattr 清属性 → open 新版
+
+2026-11-30 修复（macOS 27.2 兼容）：原来直接 Popen(start_new_session=True) 起的
+bash 帮助进程，在 macOS 27.2 上会随宿主 App 的 os._exit 被 launchd 连带击杀
+（现场 apply.log 永远停在 pkill rc=1，替换步骤一步都跑不到）。改为把帮助脚本
+注册成一次性 LaunchAgent（launchctl bootstrap gui/<uid>，RunAtLoad），由
+launchd 拉起——它不在本 App 的进程树里，App 退出杀不到它；收尾自行 bootout
+注销。bootstrap 失败（老系统/异常）时回退旧的直接 Popen 链路。
 
 为什么无签名也能无感更新：Gatekeeper 只拦带 quarantine 隔离属性的文件（浏览器下载
 才打）。本更新器程序内 HTTP 下载 + ditto 解压，落盘文件不带 quarantine → 替换后
@@ -115,7 +122,8 @@ def _app_install_bg(log):
         log("自更新(Mac)：新包就绪，退出并替换安装…")
         state.set_state("running", "下载完成，软件将自动关闭并换成新版，装完会自动重新打开…")
 
-        # ---- 帮助脚本（独立 bash，detach；步骤逐条留痕 apply.log，失败可查断点）
+        # ---- 帮助脚本（2026-11-30 起经 launchd LaunchAgent 拉起，见文件头说明；
+        # 步骤逐条留痕 apply.log，失败可查断点）
         # 2026-10-12 排雷①「先删后装」→「先挪后装」：mv 旧包为 .old（原子改名，
         # app 任何时刻都在磁盘上）→ ditto 新包 → 校验 Contents/MacOS 在位 →
         # 成功才清 .old；ditto 失败则回滚 .old 并照常 open 旧版，更新永不搬空 app。
@@ -125,6 +133,11 @@ def _app_install_bg(log):
             return '"' + p.replace('"', '\\"') + '"'
 
         old_app = dst_app + ".old"
+        # LaunchAgent 标识/清单：pid 后缀避免与残留注册冲突；运行时 bootstrap 的
+        # 一次性 agent 不落 LaunchAgents 目录，重启不会自动重跑。
+        _uid = os.getuid()
+        _label = APP_ID.lower() + ".updatehelper.%d" % os.getpid()
+        _plist = os.path.join(work, _label + ".plist")
         lines = [
             "#!/bin/bash",
             "LOG=%s" % _q(os.path.join(work, "apply.log")),
@@ -150,17 +163,51 @@ def _app_install_bg(log):
                _q(dst_app), _q(old_app), _q(dst_app)),
             "xattr -cr %s 2>> \"$LOG\"" % _q(dst_app),
             "/usr/bin/open %s >> \"$LOG\" 2>&1" % _q(dst_app),
+            # 收尾：先删 plist 再自注销（bootout 会 SIGTERM 自身，必须放最后一步；
+            # 到这一步更新已完成，被杀也无所谓）
+            "rm -f %s; echo \"plist cleaned rc=$?\" >> \"$LOG\"" % _q(_plist),
             'echo "done $(date)" >> "$LOG"',
+            "/bin/launchctl bootout gui/%d/%s 2>> \"$LOG\"" % (_uid, _label),
         ]
         # 2026-10-12 排雷②：原 ascii+ignore 写法会把路径里的中文静默吞掉，
         # 脚本将操作错误路径。macOS/bash 原生 UTF-8，直接按 UTF-8 写。
         with io.open(sh, "w", encoding="utf-8") as f:
             f.write("\n".join(lines) + "\n")
         os.chmod(sh, 0o755)
-        # start_new_session：帮助进程脱离本进程会话，os._exit 后照常存活
-        logf = io.open(os.path.join(work, "helper_out.log"), "w")
-        subprocess.Popen(["/bin/bash", sh], stdout=logf, stderr=subprocess.STDOUT,
-                         start_new_session=True)
+        # 2026-11-30：经 launchd 拉起帮助脚本（脱离宿主进程树，App 退出杀不到）；
+        # bootstrap 失败则回退旧的直接 Popen（27.0 及以下仍可用）。
+        _spawned = False
+        try:
+            _shxml = sh.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            _pdoc = (
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+                '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+                '<plist version="1.0">\n<dict>\n'
+                '  <key>Label</key><string>%s</string>\n'
+                '  <key>ProgramArguments</key>\n  <array>\n'
+                '    <string>/bin/bash</string>\n'
+                '    <string>%s</string>\n  </array>\n'
+                '  <key>RunAtLoad</key><true/>\n'
+                '</dict>\n</plist>\n'
+            ) % (_label, _shxml)
+            with io.open(_plist, "w", encoding="utf-8") as f:
+                f.write(_pdoc)
+            _rc = subprocess.run(["/bin/launchctl", "bootstrap",
+                                  "gui/%d" % _uid, _plist],
+                                 capture_output=True, timeout=15)
+            if _rc.returncode == 0:
+                _spawned = True
+                log("自更新(Mac)：帮助进程已经由 launchd 拉起（LaunchAgent %s）" % _label)
+            else:
+                log("自更新(Mac)：launchd bootstrap 失败(rc=%s)，退回直接拉起"
+                    % _rc.returncode)
+        except Exception as _e:
+            log("自更新(Mac)：launchd bootstrap 异常(%s)，退回直接拉起" % _e)
+        if not _spawned:
+            logf = io.open(os.path.join(work, "helper_out.log"), "w")
+            subprocess.Popen(["/bin/bash", sh], stdout=logf, stderr=subprocess.STDOUT,
+                             start_new_session=True)
         time.sleep(1.5)                      # 帮助进程先起来，页面此时已收到 ok 回应
         try:
             if winref.MAIN_WIN is not None:
