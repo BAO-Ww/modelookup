@@ -10303,7 +10303,7 @@ function diagHtml(j){
     : (!up ? ['bad', '❌ 还从没同步过——点右下「重新派发云端抓取」先跑一轮']
     : freshMin <= 35 ? ['ok', '✅ 能用——' + freshMin + ' 分钟前刚同步，页面上看到的价格/库存就是最新的']
     : freshMin <= 70 ? ['warn', '⚠️ 凑合能用——比正常节奏（≤35 分钟一班）慢了一拍，可能是上一班跑得久，先观察一轮再说']
-    : ['bad', '❌ 先别当真——' + freshMin + ' 分钟没同步了，多半是本机抓取哨兵没在跑（查计划任务 ModelLookupDataTrigger）。这期间页面上的价格/库存是旧的']);
+    : ['bad', '❌ 先别当真——' + freshMin + ' 分钟没同步了。本机不在线时云端 runner 会自动接管（CF 派班流水见下），现在连云端也没接上：多半是电脑关机且派班流水有红字，先看流水再点「重新派发」']);
   var freshImp = '这一路管的是「数据新不新」：金山的价格/型号 + 用友的库存都靠它送进来';
   // ② workflow 成功率（40 分）—— 2026-11-04 用户令：每路给「能用/不能用 + 为什么 + 影响」
   function wfStat(runs, what, fix){
@@ -10333,11 +10333,17 @@ function diagHtml(j){
   }
   var yy = wfStat(j.yy, '库存数据', '十有八九是用友登录过期了——去用友客户端重新登一次，再点「重新派发」');
   var kd = wfStat(j.kd, '价格数据', '多半是金山文档导出接口抖动——点「重新派发」重跑一班就好，连着失败才要深查');
+  /* 2026-11-30 用户令「本机晚8点左右关机是正常作息，只要本机不在线云端自行去抓取」：
+     离线 + 数据仍在正常更新（云端接管成功）= 正常态「休班」，不扣分不报警；
+     只有营业时段离线且数据也停更（freshMin>70，云端兜底疑似没接住）才挂警告 */
+  var runNormal = !open || freshMin <= 70;   // 休班时段 或 云端已接住数据 = 正常
   var runWhy = j.runner === true ? ['ok', '✅ 在线——你电脑上的哨兵每分钟都在按班点接班，抓取活是它干的']
-    : j.runner === false ? ['warn', '⚠️ 离线——这台电脑没在跑（关机/睡眠中）。不用慌：GitHub 云端 runner 会自动兜底，只是数据到得慢一点']
+    : j.runner === false ? (runNormal
+        ? ['ok', '🌙 休班——本机晚 8 点左右关机是正常作息，这段时间 GitHub 云端 runner 自动接管抓取（CF 派班流水见下），数据照常进表']
+        : ['warn', '⚠️ 离线且数据 ' + freshMin + ' 分钟没更新——云端 runner 兜底可能没接住，看下面 CF 派班流水，连着两班没跑就点「重新派发」'])
     : ['bad', '❌ 判定不了——GitHub 接口抖动，刷新再看'];
   // ③ runner（10 分）④ cronlog（10 分）
-  var runScore = j.runner === true ? 10 : j.runner === false ? 5 : 0;
+  var runScore = j.runner === true ? 10 : j.runner === false ? (runNormal ? 10 : 5) : 0;
   var cronLg = j.cron || [];
   var cronBad = false;
   for (var i = Math.max(0, cronLg.length - 10); i < cronLg.length; i++)
@@ -10360,7 +10366,9 @@ function diagHtml(j){
   if (_busy(kd.last) && now - new Date(kd.last.at).getTime() > 20 * 60000)
     dg.push(['warn', '金山抓取第 ' + kd.last.num + ' 次跑了 ' + _diagAgo(new Date(kd.last.at).getTime())
       + '还没结束——疑似卡住，可点下面「重新派发」']);
-  if (j.runner === false) dg.push(['warn', '本机抓取端离线（电脑关机中）——这段时间由 GitHub 云端 runner 兜底']);
+  if (j.runner === false) dg.push(runNormal
+    ? ['ok', '本机休班中（晚 8 点后关机是正常作息）——云端 runner 自动接管抓取，数据照常更新']
+    : ['warn', '本机抓取端离线且数据 ' + freshMin + ' 分钟没更新——云端兜底可能没接住，看下面派班流水']);
   if (j.runner === null) dg.push(['warn', '查不到抓取端状态（GitHub 接口抖动），下次刷新再看']);
   if (cronBad) dg.push(['warn', 'CF 派班流水最近出现失败/未识别班次，往下看流水找红字']);
   if (j.yy === null || j.kd === null) dg.push(['bad', 'GitHub 查询失败——检查 worker 的 GH_TOKEN 配置']);
@@ -10393,8 +10401,8 @@ function diagHtml(j){
     +     '<div class="dgwhy2 ' + freshWhy[0] + '">' + freshWhy[1] + '</div>'
     +     '<div class="dgimp">' + freshImp + '</div>'
     +     '<div style="color:#98a2b3;font-size:12px">' + freshTxt + '（表格版本 ' + esc((j.xlsx || {}).ts || '无') + '）</div></div>'
-    +   '<div class="dgcard"><div class="dgch"><span class="dgdot ' + (j.runner === true ? 'ok' : j.runner === false ? 'warn' : 'bad') + '" style="width:8px;height:8px"></span>本机抓取端 <b>' + runScore + '/10</b></div>'
-    +     '<div class="dgbig">' + (j.runner === true ? '在线' : j.runner === false ? '离线' : '未知') + '</div>'
+    +   '<div class="dgcard"><div class="dgch"><span class="dgdot ' + (j.runner === true ? 'ok' : j.runner === false ? (runNormal ? 'ok' : 'warn') : 'bad') + '" style="width:8px;height:8px"></span>本机抓取端 <b>' + runScore + '/10</b></div>'
+    +     '<div class="dgbig">' + (j.runner === true ? '在线' : j.runner === false ? (runNormal ? '休班 · 云端接管中' : '离线') : '未知') + '</div>'
     +     '<div class="dgwhy2 ' + runWhy[0] + '">' + runWhy[1] + '</div>'
     +     '<div class="dgimp">这一路管的是「谁来干活」：你电脑上的哨兵每分钟扫一次班点，到点就抓金山+用友</div></div>'
     + '</div>'
@@ -10412,7 +10420,7 @@ function diagHtml(j){
     +   (cronLg.length ? cronLg.slice(-15).reverse().map(cronRow).join('') : '<div style="color:#98a2b3">还没有流水</div>') + '</div>'
     + '<div class="dgcard"><div class="dgch">📖 这个面板怎么读（常见字样都是啥意思）</div>'
     +   '<div style="font-size:12px;color:#475467;line-height:1.9">'
-    +   '<b>本机抓取端</b>：你电脑上每分钟扫一次班点的哨兵，到点抓金山（价格）+用友（库存）。<b>在线</b>=活是它干的；<b>离线</b>=电脑关机/睡眠，云端 runner 兜底，不用管。<br>'
+    +   '<b>本机抓取端</b>：你电脑上每分钟扫一次班点的哨兵，到点抓金山（价格）+用友（库存）。<b>在线</b>=活是它干的；<b>休班 · 云端接管中</b>=本机晚 8 点左右关机（正常作息），这段时间由 GitHub 云端 runner 接班，分数不扣、不算故障；只有营业时段离线且数据停更才是真异常。<br>'
     +   '<b>手动/派发</b>：这班是「重新派发」按钮或本机哨兵临时点名的，不是整点定时班。<br>'
     +   '<b>CF 派班流水 · 本机优先跳过</b>：<span style="color:#0f7a45;font-weight:600">正常，不是故障</span>——意思是这班本机哨兵已经干完了，云端定时班让路不重复跑。<br>'
     +   '<b>❌ 失败</b>：单次失败不用管，下一班自动补；<span style="color:#b42318;font-weight:600">同一个连着失败 2-3 次</span>再点「重新派发」，还不行看红字诊断里的原因。<br>'
