@@ -2,15 +2,18 @@
 """Mac 自更新（2026-10-11 Mac 端新增，与 updater.py 的 Windows 链平行，Windows 代码零改动）。
 
 链路：worker /appcheck?plat=mac → /appdl?tag=X&plat=mac 下 ModelLookup-mac-*.zip →
-ditto 解压到 /tmp staging → 独立 bash 帮助进程：
-    等 2 秒 → pkill 旧实例 → 挪旧 .app 为 .old → ditto 新 .app 到位 → xattr 清属性 → open 新版
+ditto 解压到 staging → App 退出前在本进程内完成替换安装（2026-12-01 三改）：
+    xattr 清隔离（对新包）→ 原子换名（旧→.old 备份，新→到位）→ 结构校验
+    → open -n 起新版（launchd 独立拉起）→ 清备份 → 本进程退出让位
 
-2026-11-30 修复（macOS 27.2 兼容）：原来直接 Popen(start_new_session=True) 起的
-bash 帮助进程，在 macOS 27.2 上会随宿主 App 的 os._exit 被 launchd 连带击杀
-（现场 apply.log 永远停在 pkill rc=1，替换步骤一步都跑不到）。改为把帮助脚本
-注册成一次性 LaunchAgent（launchctl bootstrap gui/<uid>，RunAtLoad），由
-launchd 拉起——它不在本 App 的进程树里，App 退出杀不到它；收尾自行 bootout
-注销。bootstrap 失败（老系统/异常）时回退旧的直接 Popen 链路。
+2026-11-30 / 12-01 排障结论（macOS 27.2 特有，两轮实测实锤）：
+「杀掉自己→靠别的进程收尾」这条路在 27.2 上必死——GUI App 退出时 loginwindow
+按 coalition 清算它名下全部派生服务（"force quit (caller responsible for
+termination)" → "Queried N attributed services"）：Popen 子进程、setsid 脱离
+的进程、甚至运行时 launchctl bootstrap 的 LaunchAgent 都被 SIGTERM（apply.log
+永远停在 pkill rc=1）。因此唯一活路是退出前一切就绪；新实例由 launchd 独立
+拉起（application.* 域，自己的 coalition），清算杀不到。
+另：2026-10-12 的「先挪后装」回滚逻辑保留（rename 版）。
 
 为什么无签名也能无感更新：Gatekeeper 只拦带 quarantine 隔离属性的文件（浏览器下载
 才打）。本更新器程序内 HTTP 下载 + ditto 解压，落盘文件不带 quarantine → 替换后
@@ -44,6 +47,22 @@ def app_bundle_path():
     if marker in exe:
         return exe.split(marker)[0]
     return None
+
+
+def _ulog(msg):
+    """自更新专用逐行落盘（2026-12-01 新增）。
+
+    app.log 是缓冲写，os._exit 会把尾巴丢掉——前两次排障时「新包就绪」
+    等关键日志全被吞就是这个原因。自更新全程的关键步骤另落一份 update_mac.log
+    （~/Library/Application Support/ModelLookup/），每行即写即刷，排障有据可查。
+    """
+    try:
+        p = os.path.join(os.path.expanduser("~"), "Library", "Application Support",
+                         APP_ID, "update_mac.log")
+        with io.open(p, "a", encoding="utf-8") as f:
+            f.write("[%s] %s\n" % (time.strftime("%m-%d %H:%M:%S"), msg))
+    except Exception:
+        pass
 
 
 def _app_install_bg(log):
@@ -119,101 +138,96 @@ def _app_install_bg(log):
         if rc.returncode != 0 or not os.path.isdir(new_app):
             state.set_state("error", "更新包解压失败（zip 里应有 ModelLookup.app）")
             return
-        log("自更新(Mac)：新包就绪，退出并替换安装…")
-        state.set_state("running", "下载完成，软件将自动关闭并换成新版，装完会自动重新打开…")
+        log("自更新(Mac)：新包就绪，本机内直接替换安装…")
+        _ulog("新包解压就绪：%s" % new_app)
+        state.set_state("running", "正在替换安装新版，几秒后自动重开…")
 
-        # ---- 帮助脚本（2026-11-30 起经 launchd LaunchAgent 拉起，见文件头说明；
-        # 步骤逐条留痕 apply.log，失败可查断点）
-        # 2026-10-12 排雷①「先删后装」→「先挪后装」：mv 旧包为 .old（原子改名，
-        # app 任何时刻都在磁盘上）→ ditto 新包 → 校验 Contents/MacOS 在位 →
-        # 成功才清 .old；ditto 失败则回滚 .old 并照常 open 旧版，更新永不搬空 app。
-        sh = os.path.join(work, "apply.sh")
-
-        def _q(p):
-            return '"' + p.replace('"', '\\"') + '"'
-
+        # ---- 2026-12-01 三次修复（帮助进程路线彻底废弃，改为 App 退出前本进程内完成）----
+        # 27.2 的清算机制（00:34 现场实锤）：App 退出时 loginwindow 按 coalition
+        # 清算它名下全部派生服务——"force quit (caller responsible for termination)"
+        # → "Queried N attributed services" → Popen 子进程 / setsid 进程 / 运行时
+        # bootstrap 的 launchd agent 全被 SIGTERM（11-30 15:50、12-01 00:34 两次实锤，
+        # apply.log 永远停在 pkill rc=1）。因此任何「杀掉自己→靠别人收尾」的链路都活不了。
+        # 新链路（全程本进程内，退出前一切就绪）：
+        #   ① xattr 清隔离（对 staging 新包，先做——换名后本进程随时可能退出）
+        #   ② 原子换名：旧包→.old 备份，staging 新包→到位（两次 rename，窗口毫秒级）
+        #   ③ 结构校验，失败回滚 .old
+        #   ④ open -n 起新版（launchd 独立拉起、自己的 coalition，杀不到）
+        #   ⑤ 本进程 os._exit 让位（此刻名下已无任何派生服务，清算空转）
+        _ulog("开始本机内替换安装")
+        xrc = subprocess.run(["/usr/bin/xattr", "-cr", new_app],
+                             capture_output=True, timeout=120)
+        if xrc.returncode != 0:
+            _ulog("xattr 清隔离失败 rc=%s，旧版未动" % xrc.returncode)
+            state.set_state("error", "更新包清隔离失败（xattr），未安装。点「重新派发」重试")
+            return
         old_app = dst_app + ".old"
-        # LaunchAgent 标识/清单：pid 后缀避免与残留注册冲突；运行时 bootstrap 的
-        # 一次性 agent 不落 LaunchAgents 目录，重启不会自动重跑。
-        _uid = os.getuid()
-        _label = APP_ID.lower() + ".updatehelper.%d" % os.getpid()
-        _plist = os.path.join(work, _label + ".plist")
-        lines = [
-            "#!/bin/bash",
-            "LOG=%s" % _q(os.path.join(work, "apply.log")),
-            'echo "start $(date)" > "$LOG"',
-            "sleep 2",
-            # 杀旧实例（含本进程）。pattern 是 .app 内二进制的路径特征，不会误伤别的程序
-            "pkill -f %s; echo \"pkill rc=$?\" >> \"$LOG\""
-            % _q(APP_ID + ".app/Contents/MacOS/" + APP_ID),
-            "sleep 1",
-            # 清掉上一次失败可能残留的备份（只动备份，不碰活着的 app）
-            "rm -rf %s; echo \"rmold rc=$?\" >> \"$LOG\"" % _q(old_app),
-            # 原子改名让位：旧包整体挪成 .old，此时 app 文件一个没少
-            "mv %s %s; echo \"mv rc=$?\" >> \"$LOG\"" % (_q(dst_app), _q(old_app)),
-            "ditto %s %s; echo \"ditto rc=$?\" >> \"$LOG\"" % (_q(new_app), _q(dst_app)),
-            # 装好判据：新包 Contents/MacOS 目录在位才算成功（显式 / 拼接，不依赖 os.path）
-            'if [ -d %s ]; then'
-            ' rm -rf %s; echo "install ok, backup cleaned" >> "$LOG";'
-            ' else'
-            ' rm -rf %s; mv %s %s; echo "ditto FAILED, rolled back to old" >> "$LOG";'
-            ' fi'
-            % (_q(dst_app + "/Contents/MacOS"),
-               _q(old_app),
-               _q(dst_app), _q(old_app), _q(dst_app)),
-            "xattr -cr %s 2>> \"$LOG\"" % _q(dst_app),
-            "/usr/bin/open %s >> \"$LOG\" 2>&1" % _q(dst_app),
-            # 收尾：先删 plist 再自注销（bootout 会 SIGTERM 自身，必须放最后一步；
-            # 到这一步更新已完成，被杀也无所谓）
-            "rm -f %s; echo \"plist cleaned rc=$?\" >> \"$LOG\"" % _q(_plist),
-            'echo "done $(date)" >> "$LOG"',
-            "/bin/launchctl bootout gui/%d/%s 2>> \"$LOG\"" % (_uid, _label),
-        ]
-        # 2026-10-12 排雷②：原 ascii+ignore 写法会把路径里的中文静默吞掉，
-        # 脚本将操作错误路径。macOS/bash 原生 UTF-8，直接按 UTF-8 写。
-        with io.open(sh, "w", encoding="utf-8") as f:
-            f.write("\n".join(lines) + "\n")
-        os.chmod(sh, 0o755)
-        # 2026-11-30：经 launchd 拉起帮助脚本（脱离宿主进程树，App 退出杀不到）；
-        # bootstrap 失败则回退旧的直接 Popen（27.0 及以下仍可用）。
-        _spawned = False
+        shutil.rmtree(old_app, ignore_errors=True)   # 清上次失败残留的备份
+        # 原子换名（同卷 rename，瞬时完成；staging 是 ditto -x 解出来的完整包，
+        # 权限/结构已带齐，直接改名即位，比 ditto 复制快且无半截窗口）
         try:
-            _shxml = sh.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-            _pdoc = (
-                '<?xml version="1.0" encoding="UTF-8"?>\n'
-                '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
-                '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
-                '<plist version="1.0">\n<dict>\n'
-                '  <key>Label</key><string>%s</string>\n'
-                '  <key>ProgramArguments</key>\n  <array>\n'
-                '    <string>/bin/bash</string>\n'
-                '    <string>%s</string>\n  </array>\n'
-                '  <key>RunAtLoad</key><true/>\n'
-                '</dict>\n</plist>\n'
-            ) % (_label, _shxml)
-            with io.open(_plist, "w", encoding="utf-8") as f:
-                f.write(_pdoc)
-            _rc = subprocess.run(["/bin/launchctl", "bootstrap",
-                                  "gui/%d" % _uid, _plist],
-                                 capture_output=True, timeout=15)
-            if _rc.returncode == 0:
-                _spawned = True
-                log("自更新(Mac)：帮助进程已经由 launchd 拉起（LaunchAgent %s）" % _label)
-            else:
-                log("自更新(Mac)：launchd bootstrap 失败(rc=%s)，退回直接拉起"
-                    % _rc.returncode)
-        except Exception as _e:
-            log("自更新(Mac)：launchd bootstrap 异常(%s)，退回直接拉起" % _e)
-        if not _spawned:
-            logf = io.open(os.path.join(work, "helper_out.log"), "w")
-            subprocess.Popen(["/bin/bash", sh], stdout=logf, stderr=subprocess.STDOUT,
-                             start_new_session=True)
-        time.sleep(1.5)                      # 帮助进程先起来，页面此时已收到 ok 回应
+            os.rename(dst_app, old_app)
+        except OSError as e:
+            _ulog("旧包改名失败：%s" % e)
+            state.set_state("error", "自更新失败（旧包改名 %s）：%s" % (dst_app, e))
+            return
+        try:
+            try:
+                os.rename(new_app, dst_app)          # 同卷 rename，瞬时
+            except OSError:
+                # 跨卷（EXDEV 等）降级：ditto 复制（保结构/权限），完成后删 staging 源
+                _ulog("rename 跨卷失败，降级 ditto 复制")
+                drc = subprocess.run(["/usr/bin/ditto", new_app, dst_app],
+                                     capture_output=True, timeout=600)
+                if drc.returncode != 0:
+                    raise OSError("ditto 复制失败 rc=%s" % drc.returncode)
+                shutil.rmtree(new_app, ignore_errors=True)
+        except OSError as e:
+            try:
+                os.rename(old_app, dst_app)          # 回滚，旧版原样恢复
+                _ulog("新包改名失败已回滚：%s" % e)
+            except OSError:
+                _ulog("新包改名失败且回滚也失败！请手动把 %s 改回 %s" % (old_app, dst_app))
+            state.set_state("error", "自更新失败（新包改名 %s）：%s" % (dst_app, e))
+            return
+        if not os.path.isdir(dst_app + os.sep + "Contents" + os.sep + "MacOS"):
+            # 换上去了但结构不对 → 回滚
+            shutil.rmtree(dst_app, ignore_errors=True)
+            try:
+                os.rename(old_app, dst_app)
+                _ulog("新包结构异常，已回滚旧版")
+            except OSError:
+                _ulog("新包结构异常且回滚失败！请手动把 %s 改回 %s" % (old_app, dst_app))
+            state.set_state("error", "新包结构异常，已回滚旧版，未升级")
+            return
+        _ulog("替换完成：新版已就位 %s，备份在 %s" % (dst_app, old_app))
+        log("自更新(Mac)：替换完成，拉起新版…")
+        state.set_state("running", "新版已就位，软件马上自动换成新版本…")
+        # open -n：本实例还活着，普通 open 只会激活旧窗口；-n 强制从新包新开实例。
+        # 新实例由 launchd 独立拉起（application.* 域，自己的 coalition），
+        # 与本进程脱钩；旧实例的互斥端口在 os._exit 后自动释放，
+        # 新实例按「僵尸实例」路径绕过互斥量正常起（main.py 已有该兜底）。
+        orc = subprocess.run(["/usr/bin/open", "-n", dst_app],
+                             capture_output=True, timeout=30)
+        if orc.returncode != 0:
+            _ulog("open -n 失败 rc=%s，回滚旧版" % orc.returncode)
+            shutil.rmtree(dst_app, ignore_errors=True)
+            try:
+                os.rename(old_app, dst_app)
+            except OSError:
+                pass
+            state.set_state("error", "新版拉起失败已回滚旧版：%s"
+                            % (orc.stderr.decode("utf-8", "ignore")[:120] or "open 报错"))
+            return
+        _ulog("新版已由 launchd 拉起，备份清理后本进程退出")
+        shutil.rmtree(old_app, ignore_errors=True)   # 备份清理（装好判据已过）
         try:
             if winref.MAIN_WIN is not None:
                 winref.MAIN_WIN.hide()
         except Exception:
             pass
-        os._exit(0)                          # 让位给替换脚本（正常情况已被 pkill 杀掉，兜底）
+        time.sleep(1.5)                      # 给新版 spawn 留半拍，再退出
+        _ulog("done：本进程 os._exit 让位")
+        os._exit(0)
     except Exception as e:
         state.set_state("error", "自更新失败：%s" % e)
