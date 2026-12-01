@@ -263,6 +263,12 @@ def run_app(httpd, port, startup_xlsx=None):
             httpd.shutdown()
         except Exception:
             pass
+        # 2026-12-01 用户令「红叉就是关闭，不是最小化」：以前只收摊不退进程，
+        # cocoa GUI 循环还在无窗口空转，窗口没了图标还在，看起来就像最小化。
+        # 本机抓取哨兵由出图/同步线程承担，关窗后本机离线，云端 runner 自动
+        # 兜底（2026-11-30 用户令），退出无副作用。关窗事件回调里直接
+        # os._exit 会卡死 cocoa 主线程，甩延时线程退。
+        threading.Timer(0.3, os._exit, args=(0,)).start()
     try:
         winref.MAIN_WIN.events.closed += on_main_closed
     except Exception:
