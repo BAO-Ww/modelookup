@@ -5787,6 +5787,17 @@ def _build_cfg(info, prod_size_ok=True, mdir=None, ai_dims=None, log=None):
                 fpills.append(x)
     # 2026-11-26：科科标题=AI 份优先（用户令「标题一条就行」≥1 条才用），不足回退 _kit_titles 模板链
     titles = _ai_tts if len(_ai_tts) >= 1 else _kit_titles(brand, model, pd, info, sp)[:1]
+    # 2026-12-01 用户令「三个标题一定要有品牌，型号」：科科标题出口硬闸——
+    # 缺型号全码毙、缺品牌补开头；全被毙回退 _kit_titles 规则链（四要素自带品牌型号）
+    try:
+        import copywriter as _cwfix
+        _fixed = _cwfix._fix_titles(titles, str(brand or '').strip(), model, log=log, tag='[科科]')
+        if _fixed:
+            titles = _fixed
+        elif titles:
+            titles = _kit_titles(brand, model, pd, info, sp)[:1]
+    except Exception:
+        pass
     # 文案区卖点 = AI 科科份优先，AI 挂了回退硬货模板行（2026-10-23 用户拍板样板口径）；
     # 2026-10-26 卖点图扩卡：上限 4→6（写文案是独立管线不读这里，不受影响）
     points = _ai_pts if len(_ai_pts) >= 4 else [

@@ -1579,16 +1579,24 @@ async function route(request, env, path, ctx) {
   }
 
   // ---------- 闲鱼号配置（2026-10-13 用户定稿）----------
-  // KV: xy_<u> = ["默认","小号A",...] 每账号自己名下一份。
+  // KV: xy_<u> 旧= ["默认","小号A",...]；2026-12-01 起= { list:[...], fees:{号名:平台费%} }
+  // （用户令「平台费每个闲鱼号都不一样」）。旧裸数组照读，写回统一新格式。
   // 自己 GET/POST 自己的；?u= 别人的管理号可看可改（账号管理面板代设）。
-  async function getXy(u) { return getJSON(env, "xy_" + u, []); }
+  async function getXy(u) {
+    const v = await getJSON(env, "xy_" + u, []);
+    if (Array.isArray(v)) return { list: v, fees: {} };
+    if (v && typeof v === "object" && Array.isArray(v.list))
+      return { list: v.list, fees: (v.fees && typeof v.fees === "object" && !Array.isArray(v.fees)) ? v.fees : {} };
+    return { list: [], fees: {} };
+  }
   if (path === "/xy" && request.method === "GET") {
     const u = url.searchParams.get("u") || who;
     if (u !== who) {
       const me = (await getUsers(env))[who];
       if (!me || me.role !== "admin") return jerr("只有管理号能看别人的闲鱼号", 403);
     }
-    return J({ ok: true, u, list: await getXy(u) });
+    const xy = await getXy(u);
+    return J({ ok: true, u, list: xy.list, fees: xy.fees });
   }
   if (path === "/xy" && request.method === "POST") {
     const b = await request.json().catch(() => ({}));
@@ -1601,8 +1609,18 @@ async function route(request, env, path, ctx) {
     }
     if (!Array.isArray(b.list)) return jerr("list 格式错误");
     const list = b.list.map((x) => String(x || "").trim().slice(0, 24)).filter(Boolean).slice(0, 20);
-    await env.KV.put("xy_" + u, JSON.stringify(list));
-    return J({ ok: true, u, list });
+    const old = await getXy(u);
+    let fees = old.fees;
+    if (b.fees && typeof b.fees === "object" && !Array.isArray(b.fees)) {
+      fees = {};
+      for (const k of Object.keys(b.fees)) {
+        const v = parseFloat(b.fees[k]);
+        const nm = String(k || "").trim().slice(0, 24);
+        if (nm && isFinite(v) && v > 0 && v < 100) fees[nm] = v;
+      }
+    }
+    await env.KV.put("xy_" + u, JSON.stringify({ list, fees }));
+    return J({ ok: true, u, list, fees });
   }
 
   // 定点清理定价表（2026-10-10）：管理号删掉指定账号 pubp_ 里的指定键。

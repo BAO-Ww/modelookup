@@ -2432,6 +2432,35 @@ def _verify(ai, facts, nums_set, bans=(), grounded=(), model=''):
     return out
 
 
+def _fix_titles(titles, brand, model, log=None, tag=''):
+    """2026-12-01 用户令「三个标题一定要有品牌，型号」：AI 出口统一硬闸。
+    每条标题——
+      · 缺型号全码：整条毙（型号闸 _verify 只拦「像型号的串写错」，拦不住
+        「干脆不写型号」——BCD-385WLCZ2M4H7U1 那条实锤）；
+      · 缺品牌：当场把品牌补到开头。不设 30 字上限杀——用户令品牌/型号是硬要求，
+        实际在用的标题本就 40+ 字（东星斑样板实锤），长度让位。
+    返回净化后的列表。"""
+    _brand = str(brand or '').strip()
+    _model = str(model or '').strip().upper()
+    out = []
+    _fx = 0
+    for t in titles or []:
+        s = str(t or '').strip()
+        if not s:
+            continue
+        if _model and _model not in s.upper():
+            if log:
+                log('%s标题缺型号全码，毙：%s' % (tag, s))
+            continue
+        if _brand and _brand not in s:
+            s = _brand + ' ' + s
+            _fx += 1
+        out.append(s)
+    if _fx and log:
+        log('%s标题补品牌 %d 条' % (tag, _fx))
+    return out
+
+
 def glm_copy(model, kind, data, log):
     facts = _facts_text(data, model)
     has_params = bool(data.get('groups'))
@@ -2962,11 +2991,23 @@ def generate(model, kind='l', force=0, log=None):
             with io.open(cache, encoding="utf-8") as f:
                 res = json.load(f)
             res["cached"] = True
+            # 2026-12-01 用户令「三个标题一定要有品牌，型号」：旧缓存直读也过标题硬闸
+            # （缺型号毙、缺品牌补开头），补完回写缓存——秒出的也是修好的
+            _t_changed = False
+            try:
+                _tfx = _fix_titles(res.get("titles"),
+                                   str((_load_setjson_cfg(model) or {}).get('brand') or '').strip(),
+                                   model, log=log, tag='[缓存]')
+                if _tfx != res.get("titles"):
+                    res["titles"] = _tfx
+                    _t_changed = True
+            except Exception:
+                pass
             # 2026-11-16 用户实锤「啥都没改到」：缓存直读绕过了括号剥离——旧档在这里再兜一道，
             # 剥完跟原档不一致就回写，desc 逐行剥（卖点块/正文里残留的参数原名括号）。
             _pt = [p for p in (_strip_meta_paren(x) for x in (res.get("points") or [])) if p]
             _dl = lambda t: "\n".join(_strip_meta_paren(x) for x in str(t or "").split("\n"))
-            if _pt != res.get("points"):
+            if _pt != res.get("points") or _t_changed:
                 res["points"] = _pt
                 res["desc_nat"] = _dl(res.get("desc_nat"))
                 res["desc_rep"] = _dl(res.get("desc_rep"))
@@ -3199,6 +3240,11 @@ def generate(model, kind='l', force=0, log=None):
                 log("文案三按用户令「按参数、改排版」：复用聚光参数事实，换装+分句轮换+顺序轮换")
     if ai is None:
         ai = glm_copy(model, kk, data, log)
+    # 2026-12-01 用户令「三个标题一定要有品牌，型号」：所有文案列（含文案三复用
+    # 聚光缓存那条路）出口统一过闸——缺型号毙、缺品牌补。
+    ai['titles'] = _fix_titles(ai.get('titles'),
+                               str(data.get('brand') or '').strip(),
+                               model, log=log, tag='[%s]' % kk)
     mdir = os.path.join(copy_root(), nm)
     if kind == 'z':
         # 图片合并（婷老链 v3.0.87 原版）：官网图在前、欣盛图在后，URL 去重后全部落盘
@@ -3419,6 +3465,12 @@ def polish(model, kind, target, text, log=None, mode='polish'):
                   if isinstance(t, str) and t.strip()][:3]
         titles = [re.sub(r'(\d)\.0+(?=[^\d]|$)', r'\1', t) for t in titles]
         good = [t for t in titles if ok_nums(t) and not _AD_LIMIT.search(t)]
+        # 2026-12-01 用户令「三个标题一定要有品牌，型号」：润色重写也不许丢品牌/型号
+        try:
+            _bd = str((_load_setjson_cfg(model) or {}).get('brand') or '').strip()
+        except Exception:
+            _bd = ''
+        good = _fix_titles(good, _bd, model, log=log, tag='[润色]')
         if cache_d and good:
             cache_d['titles'] = good
             _save_cache(model, kk, cache_d)

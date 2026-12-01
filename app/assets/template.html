@@ -768,7 +768,44 @@ var META = {}, ALL = [], IMGS = {}, IMGHAS = null;
 var KITMAIN = null;              /* 抓取链选好机图的型号表：卡片缩略图优先用 kitset 主图（2026-11-03，
                                     老图库里的促销宣传图实锤让位——XQG100-HBEU38A5U1） */
 var WEB = null;                  /* 型号 → 官网产品详情页直链（catalog 命中的才有；没有就退回官网搜索页） */
-var FEE  = 0.016;                // 闲鱼平台费率 1.6%
+var FEE  = 0.016;                // 闲鱼平台费率 1.6%（默认兜底——2026-12-01 起按闲鱼号各自配，见 XY_FEES）
+/* 平台费率按闲鱼号走（2026-12-01 用户令「平台费1.6%这个费用每个闲鱼号都不一样」）：
+   XY_FEES[号名] = 百分数（填 2 = 2%），没配/非法 → 回退全局 FEE。
+   入口：状态栏「管理我的闲鱼号」每行一个「平台费%」小框。
+   存储双轨：localStorage 立即生效（键 ml_xy_fees_<登录账号>）+ 云端 /xy 一起同步
+  （新 worker 把 fees 存进 xy_<u>，老 worker 会忽略多余字段，不会报错）。 */
+var XY_FEES = {};
+function xyFeesLSKey(){ return 'ml_xy_fees_' + ((AUTH && AUTH.u) || '__anon__'); }
+function feeOf(name){
+  var p = (name && XY_FEES) ? parseFloat(XY_FEES[name]) : NaN;
+  return (isFinite(p) && p > 0 && p < 100) ? p / 100 : FEE;
+}
+function feePctStr(name){
+  /* 0.016 → '1.6'，0.02 → '2'（最多保留两位小数，不出现 1.6000000001 这种） */
+  return String(Math.round(feeOf(name) * 1000000) / 10000);
+}
+function acctOfKey(key){
+  /* 记录键 = 号名|口径（2026-10-13 同号双口径）；老记录是裸号名 */
+  var s = String(key || '');
+  var i = s.indexOf('|');
+  return i > 0 ? s.slice(0, i) : s;
+}
+function saveXyFees(){
+  try { localStorage.setItem(xyFeesLSKey(), JSON.stringify(XY_FEES || {})); } catch(e){}
+  try {
+    if (AUTH && AUTH.token && Array.isArray(MYXY)){
+      authFetch('/xy', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                         body: JSON.stringify({ list: MYXY, fees: XY_FEES }) }, true)
+        .then(function(jj){ if (jj && jj.ok && Array.isArray(jj.list)) MYXY = jj.list; })
+        .catch(function(){});
+    }
+  } catch(e){}
+}
+/* 改完费率当场把卡片上的挣/平台费全部重算（不用等重渲染） */
+function recalcAllCalc(){
+  var _bs = document.querySelectorAll('.calc');
+  for (var _i = 0; _i < _bs.length; _i++){ try { calcUpdate(_bs[_i]); } catch(e){} }
+}
 /* exe 版后台更新状态：price_at/stock_at = 最近一次金山/用友更新时间（侧栏显示）；
    rev = 后端数据版本号，变了就静默重拉数据，界面无感跟上 */
 var UPSTATE = { price_at: "", stock_at: "", rev: null, fetching: false, alert_ts: null, autostart_on: true, data_alert: "" };
@@ -1117,6 +1154,12 @@ function loadXy(){
     if (!(j && j.ok && Array.isArray(j.list))) return _xyFail();
     loadXy._retry = 0;
     MYXY = j.list;
+    /* 平台费率云同步（2026-12-01）：worker 带回 fees 就以云端为准覆盖本地；
+       老 worker 没这字段 → 维持本地那份不动 */
+    if (j.fees && typeof j.fees === 'object'){
+      XY_FEES = j.fees;
+      try { localStorage.setItem(xyFeesLSKey(), JSON.stringify(XY_FEES)); } catch(e){}
+    }
     /* 2026-10-13 修「另一台电脑没同步」：号名单云化之前的号只存在本机 localStorage，
        从没上过云——云端拉到后把本机有、云端没有的号自动补传（合并只增不删），
        这台补上去，其它电脑登录同账号就能拉到 */
@@ -1910,7 +1953,7 @@ function calcHTML(it){
          + '<input type="checkbox" class="cfrbox"' + (_nat ? ' checked' : '') + '> 发外地 −100运费</label>'
        : '')
     + '<span class="gpanel" hidden></span>'
-    + '<span class="ci">平台费1.6% <b class="p-fee">—</b></span>'
+    + '<span class="ci">平台费' + esc(feePctStr(acctOfKey(it.c))) + '% <b class="p-fee">—</b></span>'
     + '<span class="ci">挣 <b class="p-out">—</b></span>'
     + _beHTML
     + '</div>';
@@ -1948,7 +1991,8 @@ function goalPrice(box){
   var bn = (parseFloat(box.getAttribute('data-bnlb')) || 0) + (parseFloat(box.getAttribute('data-bnsb')) || 0);
   var cfr = box.querySelector('.cfrbox');
   var freight = (cfr && cfr.checked) ? 100 : 0;
-  var need = (gv + cost - bn + freight) / (1 - FEE);
+  /* 2026-12-01：平台费按这条记录所属闲鱼号的费率走（记录键=号名|口径） */
+  var need = (gv + cost - bn + freight) / (1 - feeOf(acctOfKey(box.dataset.key)));
   var mp = goalMarginPct();
   var list = mp > 0 ? need / (1 - mp) : need;
   /* 2026-11-02 用户令「我挣50怎么显示的不止50」：原「49/99 结尾」整档跳太高
@@ -1993,7 +2037,9 @@ function calcUpdate(box){
          + (parseFloat(box.getAttribute('data-bnsb')) || 0);
   // 发全国运费 100（卖家承担）：勾上就扣；只发深惠广莞的本地单取消勾选
   var freight = (cfr && cfr.checked) ? 100 : 0;
-  var fee = round2(price * FEE), profit = round2(price - price * FEE - cost + bn - freight);
+  /* 2026-12-01：平台费按这条记录所属闲鱼号的费率走（记录键=号名|口径） */
+  var _fee = feeOf(acctOfKey(box.dataset.key));
+  var fee = round2(price * _fee), profit = round2(price - price * _fee - cost + bn - freight);
   var tags = [];
   if (bn > 0) tags.push('含奖' + money(bn));
   if (freight) tags.push('已扣运费100');
@@ -2007,6 +2053,8 @@ function calcUpdate(box){
    权限由管理号在「账号管理」里逐项勾选。 */
 var AUTH = null;
 try { AUTH = JSON.parse(localStorage.getItem('ml_auth') || 'null'); } catch(e){ AUTH = null; }
+/* 平台费率先吃本地缓存（2026-12-01）：云端 /xy 拉到后以云端为准覆盖（loadXy 里） */
+try { XY_FEES = JSON.parse(localStorage.getItem(xyFeesLSKey()) || '{}') || {}; } catch(e){ XY_FEES = {}; }
 /* 2026-11-03 加 ccwu.cc 备线（DigitalPlat 新免费域，直连实测 /appcheck 803ms /pub 718ms
    比 de5.net 慢 3~4 倍但 0 失败 —— 不当主域只当第一备线）：
    de5.net 在前；ccwu.cc 备线；workers.dev 国内被墙垫底兜底 */
@@ -5469,6 +5517,11 @@ function openXyMgr(onchg){
     }
     return '<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px dashed #eef1f6">'
       + '<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(x) + '</span>'
+      /* 2026-12-01 用户令「平台费每个闲鱼号都不一样」：每号一个费率框，空=默认 1.6% */
+      + '<label style="display:flex;align-items:center;gap:3px;font-size:11.5px;color:#8a94a6;white-space:nowrap" title="这个号的平台费率（%），留空=默认 1.6%；改完立即生效并云端同步">费'
+      + '<input type="number" class="xyfee" data-fee="' + esc(x) + '" min="0.1" max="99" step="0.1" inputmode="decimal" placeholder="1.6"'
+      + (XY_FEES && XY_FEES[x] != null && isFinite(+XY_FEES[x]) ? ' value="' + (+XY_FEES[x]) + '"' : '')
+      + ' style="width:56px;border:1px solid #d7dce6;border-radius:7px;padding:4px 6px;font-size:12.5px">%</label>'
       + '<button class="achip" data-mgin="' + i + '" title="把其它号名下的发布记录搬进「' + esc(x) + '」（价/口径/闲鱼ID原样带走）">迁入</button>'
       + '<button class="achip" data-rn="' + i + '">重命名</button>'
       + '<button class="achip" data-del="' + i + '" style="color:#d92d20">删除</button></div>';
@@ -5513,11 +5566,24 @@ function openXyMgr(onchg){
     MYXY = list.slice();
     refreshXySel();
     if (AUTH && AUTH.token){
+      /* 2026-12-01：带上 fees（老 worker 忽略多余字段）——号名单和费率一起同步 */
       authFetch('/xy', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                         body: JSON.stringify({ list: list }) }, true).catch(function(){});
+                         body: JSON.stringify({ list: list, fees: XY_FEES }) }, true).catch(function(){});
     }
     if (onchg) onchg();
   }
+  /* 费率框改动（委托 change）：写进 XY_FEES → 本地落盘 + 云端同步 → 卡片挣/平台费当场重算 */
+  m.addEventListener('change', function(e){
+    var el = e.target;
+    if (!(el && el.classList && el.classList.contains('xyfee'))) return;
+    var nm = el.getAttribute('data-fee') || '';
+    if (!nm) return;
+    var v = parseFloat(el.value);
+    if (isFinite(v) && v > 0 && v < 100) XY_FEES[nm] = v;
+    else { delete XY_FEES[nm]; el.value = ''; }   /* 清空/非法 = 回默认 1.6% */
+    saveXyFees();
+    recalcAllCalc();
+  });
   m.addEventListener('click', function(e){
     var ok = e.target.closest ? e.target.closest('[data-rnok]') : null;
     if (ok){
@@ -5529,6 +5595,8 @@ function openXyMgr(onchg){
         list[i] = nn;
         /* 2026-10-14 用户实锤「默认改名了胶囊还显示默认」：改名同步所有发布记录+云端 */
         xyRenameSync(_on, nn);
+        /* 2026-12-01：费率跟着号名走 */
+        if (XY_FEES && XY_FEES[_on] != null){ XY_FEES[nn] = XY_FEES[_on]; delete XY_FEES[_on]; saveXyFees(); }
         persist();
       }
       render(-1); return;
@@ -5551,7 +5619,10 @@ function openXyMgr(onchg){
     if (dl){
       var j = +dl.getAttribute('data-del');
       if (confirm('删除闲鱼号「' + list[j] + '」？（已用它标记的发布记录不受影响）')){
-        list.splice(j, 1); persist(); render(-1);
+        var _dn = list[j];
+        list.splice(j, 1);
+        if (XY_FEES && XY_FEES[_dn] != null){ delete XY_FEES[_dn]; saveXyFees(); }
+        persist(); render(-1);
       }
       return;
     }
@@ -5726,9 +5797,11 @@ function openPickKind(k, recKey){
       var _fr = earnFreight(_mk, itemOf(k), _csL ? kindOfBasis(_csL) : (curKindOf() || 'l'));
       if (!isFinite(_v) || _v <= 0){ _ke.textContent = '挣：填了价就算给你看（按卡片上的成本口径）'; return; }
       if (!isFinite(_cost) || _cost <= 0){ _ke.textContent = '挣：—（这张卡还没有成本口径，先在卡片上选一个）'; return; }
-      var _e = Math.round((_v * (1 - FEE) - _cost + _bn - _fr) * 100) / 100;
+      /* 2026-12-01：平台费按弹窗当前选中的闲鱼号（curXy）费率走 */
+      var _fee = feeOf(curXy);
+      var _e = Math.round((_v * (1 - _fee) - _cost + _bn - _fr) * 100) / 100;
       _ke.innerHTML = '挣 <b style="color:' + (_e >= 0 ? '#0f7b3a' : '#c0392b') + '">¥' + _e + '</b>'
-        + '（=定价×98.4% −成本' + _cost + (_bn ? ' ＋奖' + _bn : '') + (_fr ? ' −运费100' : '') + '）';
+        + '（=定价×' + esc(feePctStr(curXy)) + '%后 −成本' + _cost + (_bn ? ' ＋奖' + _bn : '') + (_fr ? ' −运费100' : '') + '）';
     };
     _kp.addEventListener('input', _kindEarn);
     _kindEarn();
@@ -6597,7 +6670,14 @@ function openBaoView(k){
 
     function pickGoUrl(skip){ return '/api/kitset?model=' + encodeURIComponent(k) + '&pickdone=1' + (skip ? '&skipsize=1' : '') + '&bg=1'; }
     function launch(skip){
-      if (kGen) return;
+      /* 2026-12-01 用户报「点击出图没反应」实锤：上一轮生成还挂着（kGen=true）时
+         这里原来静默 return——面板不关、不提示、按钮也不变，用户看起来就是死键。
+         现在当面说清楚。 */
+      if (kGen){
+        tip.textContent = '科科上一轮还在生成中——等左上角那个任务跑完（或点「⏳ 任务」看进度）再点「出图」';
+        msg('k', '科科已在生成中…（选图面板的「出图」没启动就是被它挡住了）');
+        return;
+      }
       kGen = true; setCancelVis('k', true); clearFail('k');
       pickClose();
       msg('k', '选图完成，开始出图…');
@@ -6724,10 +6804,15 @@ function openBaoView(k){
       inp.click();
     }
     ov.querySelector('#pick_go').onclick = function(){
-      /* 尺寸图没选时先确认一次，防误点（铁律：宽高深要印卡底，缺尺寸图走手绘） */
+      /* 尺寸图没选时先确认一次，防误点（铁律：宽高深要印卡底，缺尺寸图走手绘）
+         2026-12-01：补按钮 busy 态——检查期间按钮变「检查中…」，不再像没反应 */
+      var _go = this;
+      _go.disabled = true; _go.textContent = '检查中…';
+      var _restore = function(){ _go.disabled = false; _go.textContent = '出图'; };
       fetch('/api/kitcands?model=' + encodeURIComponent(k), {cache:'no-store'})
         .then(function(r){ return r.json(); })
         .then(function(j){
+          _restore();
           var cur = (j && j.cur) || {};
           if (!cur.main){ tip.textContent = '先选主图（或点「上传」塞一张）再出图'; return; }
           if (!cur.size){
@@ -6737,7 +6822,7 @@ function openBaoView(k){
           }
           launch(false);
         })
-        .catch(function(){ launch(false); });
+        .catch(function(){ _restore(); launch(false); });
     };
     ov.querySelector('#pick_nosize').onclick = function(){ launch(true); };
     refresh();
@@ -9686,7 +9771,9 @@ function showGhostCard(c){
    正品/滞销记录找非样机口径（记录里存的 cs 优先，不匹配再按种类取，最后兜底第一项）；
    出库奖励跟口径走（样机算 sb、正品/滞销算 lb）；运费按口径规则 + nat 勾（0=不扣）。
    返回 {cost, cl, bon, fr, net, miss}：net=数字可判亏盈；cost=null 且记过口径 → miss=true（口径没了也提醒） */
-function recNet(it, cs, bn, nat, rk, p){
+function recNet(it, cs, bn, nat, rk, p, feeRate){
+  /* 2026-12-01：平台费率按发布记录所属闲鱼号传入（号名在记录 key 里），没传回退 1.6% */
+  var _fee = (isFinite(+feeRate) && +feeRate > 0 && +feeRate < 100) ? +feeRate : 0.016;
   var opts = it ? costOptions(it) : [];
   var cost = null, cl = '';
   if (rk === 's'){
@@ -9708,8 +9795,8 @@ function recNet(it, cs, bn, nat, rk, p){
   var bon = bn ? (rk === 's' ? (+bn.sb || 0) : (+bn.lb || 0)) : 0;
   var _frk = rk === 's' ? 's' : (cs && kindOfBasis(cs.l) === 'l' ? 'l' : null);
   var fr = (it && canNationwide(it, _frk) && nat !== 0) ? 100 : 0;
-  var net = (cost != null && isNum(p)) ? p * (1 - 0.016) - fr - cost + bon : null;
-  return { cost: cost, cl: cl, bon: bon, fr: fr, net: net, miss: (cost == null && !!cs) };
+  var net = (cost != null && isNum(p)) ? p * (1 - _fee) - fr - cost + bon : null;
+  return { cost: cost, cl: cl, bon: bon, fr: fr, net: net, fee: _fee, miss: (cost == null && !!cs) };
 }
 /* ---------- 亏钱哨兵（2026-10-10 用户要求）：发布后表格价格变了要通知我改价 ----------
    口径 = 发布记录 MARKED[k].cs（云端唯一源，2026-10-13 定稿；没记过的老发布按默认第一项核对）。
@@ -9728,11 +9815,11 @@ function lossList(){
     for (var x = 0; x < xs.length; x++){
       var p = xs[x].p, rk = xs[x].k;           // 这条记录自己的口径（正品l/样机s）
       if (!isNum(p)) continue;
-      var r = recNet(it, cs, _bn, _nat, rk, p);
+      var r = recNet(it, cs, _bn, _nat, rk, p, feeOf(acctOfKey(xs[x].key)));
       if (r.net != null){
-        /* 保本价（C）：net=0 倒推 p = (运费+成本−奖励)/0.984，向上取整保证不亏 */
+        /* 保本价（C）：net=0 倒推 p = (运费+成本−奖励)/(1−该号平台费)，向上取整保证不亏 */
         if (r.net < 0) out.push({ c: k, mo: it.mo || k, xy: xs[x].xy, key: xs[x].key, price: p, cost: r.cost, net: r.net, l: r.cl,
-                                  be: Math.ceil((r.fr + r.cost - r.bon) / (1 - 0.016)) });
+                                  be: Math.ceil((r.fr + r.cost - r.bon) / (1 - (r.fee || 0.016))) });
       } else if (r.miss && !missPushed){
         out.push({ c: k, mo: it.mo || k, xy: xs[x].xy, key: xs[x].key, price: p, cost: null, l: r.cl });
         missPushed = true;
@@ -9758,7 +9845,7 @@ function lossSetView(){
     for (var x = 0; x < xs.length; x++){
       var p = xs[x].p, rk = xs[x].k;
       if (!isNum(p)) continue;
-      var r = recNet(it, cs, _bn, _nat, rk, p);
+      var r = recNet(it, cs, _bn, _nat, rk, p, feeOf(acctOfKey(xs[x].key)));
       if (r.net != null){ if (r.net < 0){ out[c] = 1; break; } }
       else if (r.miss){ out[c] = 1; break; }
     }
