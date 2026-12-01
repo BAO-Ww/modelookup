@@ -4894,15 +4894,18 @@ clrBtn.addEventListener('click', function(){ input.value = ''; fitQ(); input.foc
 /* 点击搜索框=粘贴（2026-10-14 用户定稿）：读剪贴板，框里有字先清掉再粘，粘完自动搜。
    读不到剪贴板（权限/空）就当普通点击聚焦，不影响手动输入 */
 input.addEventListener('click', function(){
-  if (!(navigator.clipboard && navigator.clipboard.readText)) return;
-  navigator.clipboard.readText().then(function(t){
-    t = String(t || '').trim();
+  /* 2026-12-01 Mac 修复：navigator.clipboard.readText() 在 WKWebView 里没有授权
+     提示 UI，永远被拒且静默失败 → 点搜索框粘贴没反应。改走后端 /api/clipread
+     读系统剪贴板（Mac pbpaste / Win win32clipboard），两端通用 */
+  fetch('/api/clipread').then(function(r){ return r.json(); }).then(function(j){
+    if (!(j && j.ok)) return;
+    var t = String(j.text || '').trim();
     if (!t || t === input.value) return;
     input.value = t;
     fitQ();
     run();
     try { input.setSelectionRange(t.length, t.length); } catch(e){}
-  }).catch(function(){ /* 剪贴板没字/没权限 = 普通聚焦 */ });
+  }).catch(function(){ /* 剪贴板没字/读失败 = 普通聚焦 */ });
 });
 /* 长型号（BCD-501WGHTD14W9U1 这种 18 字的）在 250px 侧栏里按 14px 排不下会截断
    —— 用户反馈「型号信息显示不全」。按字符数降两档字号 + 去字距，整串都能看全 */
@@ -6341,12 +6344,26 @@ function openBaoView(k){
         c.toBlob(function(bl){
           navigator.clipboard.write([new ClipboardItem({'image/png': bl})]).then(function(){
             msg(tone, '图片已复制');
-          }, function(){ msg(tone, '复制失败（剪贴板写入被拒）', true); });
+          }, function(){ _imgclipFallback(src, tone, '复制失败（剪贴板写入被拒）'); });
         }, 'image/png');
       } catch(e){ msg(tone, '✗ ' + (e.message || e), true); }
     };
     im.onerror = function(){ msg(tone, '图片加载失败，复制没成', true); };
     im.src = src + '?t=' + Date.now();
+  }
+  /* 2026-12-01 Mac 修复：WKWebView 里 navigator.clipboard.write 也可能被拒（无授权
+     UI），单张复制改兜底走后端 /api/imgclip 单图模式（Mac 写 PNG 数据进剪贴板）。
+     只在 Mac 兜底，Win 上 clipboard.write 正常就不绕后端。 */
+  function _imgclipFallback(src, tone, failMsg){
+    if (navigator.userAgent.indexOf('Macintosh') < 0){ msg(tone, failMsg || '复制失败', true); return; }
+    fetch('/api/imgclip', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({urls: [src]})
+    }).then(function(r){ return r.json(); }).then(function(j){
+      if (j && j.ok) msg(tone, '图片已复制');
+      else msg(tone, '✗ ' + ((j && j.msg) || failMsg || '复制失败'), true);
+    }).catch(function(e){ msg(tone, '✗ ' + (e.message || e), true); });
   }
   /* 复制四张图 = 四个文件进系统剪贴板（2026-11-17 用户令「我要复制的是四张不是四张
      拼在一起的」）：不再拼 2×2，前端把栏内四张图的地址 POST 给 /api/imgclip，

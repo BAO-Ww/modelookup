@@ -41,6 +41,31 @@ class ApiGetMixin:
         path = u.path
 
         # ---------- 文案生成（2026-10-12，纯追加） ----------
+        # ---------- 剪贴板读文本（2026-12-01 Mac 修复）：搜索框「点击=粘贴」原来走
+        # navigator.clipboard.readText()，WKWebView 里没有授权提示 UI、永远被拒且静默
+        # 失败 → Mac 上点了没反应。改走后端读系统剪贴板：Mac pbpaste / Win pywin32。 ----------
+        if path == "/api/clipread":
+            try:
+                txt = ""
+                if sys.platform == "darwin":
+                    import subprocess as _sp
+                    _r = _sp.run(["/usr/bin/pbpaste"], capture_output=True, timeout=5)
+                    txt = _r.stdout.decode("utf-8", "ignore")
+                elif os.name == "nt":
+                    import win32clipboard
+                    import win32con
+                    win32clipboard.OpenClipboard()
+                    try:
+                        if win32clipboard.IsClipboardFormatAvailable(win32con.CF_UNICODETEXT):
+                            txt = win32clipboard.GetClipboardData(win32con.CF_UNICODETEXT) or ""
+                    finally:
+                        win32clipboard.CloseClipboard()
+                self._send(200, json.dumps({"ok": True, "text": txt}, ensure_ascii=False))
+            except Exception as e:
+                self._send(200, json.dumps({"ok": False, "msg": str(e), "text": ""},
+                                           ensure_ascii=False))
+            return
+
         if path == "/api/copy":
             q = urllib.parse.parse_qs(u.query)
             model = (q.get("model") or [""])[0].strip()
