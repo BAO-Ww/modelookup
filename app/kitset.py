@@ -4507,6 +4507,15 @@ def _cand_collect(model, img_urls, mdir, log, page_url=None, kind="", force=0):
             _th.Thread(target=_cl.kit_push_model, args=(model, log), daemon=True).start()
     except Exception:
         pass
+    # —— 成品三件套自动上云（2026-12-01 用户令「不要每次都确认，直接传」）——
+    # info.json（参数）+ product.png（选好的首图）+ sizeimg.jpg（尺寸图）出完即
+    # 静默后台上云（有登录态才传；子账号无 /kitup 权限 result_push_cloud 会自己
+    # 失败不炸）。2026-11-24 的确认条链路保留但不再触发。
+    try:
+        import cloud as _cl
+        _cl.result_upload_async(model)
+    except Exception:
+        pass
     prod = os.path.join(mdir, "product.png")
     sizeimg = os.path.join(mdir, "sizeimg.jpg")
     return (prod if os.path.isfile(prod) else None,
