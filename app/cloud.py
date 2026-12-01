@@ -584,13 +584,16 @@ def ask_result_upload(model):
 
 
 def result_upload_async(model):
-    """后台线程入口：有登录态才弹确认条（子账号无 /kitup 权限，弹了也传不了）。"""
+    """成品三件套后台静默上云入口（2026-12-01 用户令「不要每次都确认，直接传」）：
+    有登录态就直接传，不再弹 2026-11-24 的确认条（ask_result_upload / 前端
+    askResultUpload 链路保留但已无人调用）。子账号无 /kitup 权限时
+    result_push_cloud 自然失败不炸。"""
     import threading as _th
 
     def _go():
         try:
             if _cloud_token():
-                ask_result_upload(model)
+                result_push_cloud(model, log=lambda s: print("[成品上云]", s))
         except Exception:
             pass
 
