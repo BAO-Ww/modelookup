@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import urllib.request
 
 import state
 import winref
@@ -307,7 +308,9 @@ class ApiGetMixin:
                 return
             fallback = "https://hzy.haier.com/cn/vipcode/eleInstruction"
             try:
-                import urllib.request
+                # 2026-12-02 修正：import 必须在模块级——写在 handler 函数内会让
+                # urllib 被编译期标记为局部变量，全部 GET 接口 UnboundLocalError 500
+                # （CI 自检 run 281「本地服务 ❌」实锤）
                 _B = "https://hzy.haier.com/vipCode/product/"
 
                 def _post(op, data):
