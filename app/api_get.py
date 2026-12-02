@@ -294,6 +294,47 @@ class ApiGetMixin:
                 self._send(500, json.dumps({"ok": False, "msg": str(e)}, ensure_ascii=False))
             return
 
+        # ---------- 说明书按钮：海尔电子说明书 H5 直链（2026-12-02 用户令） ----------
+        # 海尔官方电子说明书服务（hzy.haier.com/vipCode，与 eleInstruction H5 页同一后端，
+        # 两步轻量 POST，非爬虫）：① 型号→内部物料码（getProductBrandNameByProductCode，
+        # 取有 PDF 说明书的第一条）② 物料码→说明书 H5 地址（getProDescription）。
+        # 任意一步失败 → 退回 eleInstruction 通用页（用户手输型号），按钮永不空手。
+        if path == "/api/manual":
+            q = urllib.parse.parse_qs(u.query)
+            model = (q.get("model") or [""])[0].strip()
+            if not model:
+                self._send(400, json.dumps({"ok": False, "msg": "缺 model"}, ensure_ascii=False))
+                return
+            fallback = "https://hzy.haier.com/cn/vipcode/eleInstruction"
+            try:
+                import urllib.request
+                _B = "https://hzy.haier.com/vipCode/product/"
+
+                def _post(op, data):
+                    _req = urllib.request.Request(
+                        _B + op, data=urllib.parse.urlencode(data).encode("utf-8"),
+                        headers={"Content-Type": "application/x-www-form-urlencoded",
+                                 "User-Agent": "Mozilla/5.0"})
+                    return json.loads(urllib.request.urlopen(_req, timeout=15).read().decode("utf-8"))
+
+                link = ""
+                _r1 = _post("getProductBrandNameByProductCode", {"productCode": model})
+                _rows = [x for x in (_r1.get("data") or [])
+                         if isinstance(x, dict) and x.get("productCode")]
+                if _rows:
+                    _r2 = _post("getProDescription", {"code": _rows[0]["productCode"]})
+                    link = str(_r2.get("resultMsg") or "").strip()
+                    if link and not link.lower().startswith("http"):
+                        link = ""
+                self._send(200, json.dumps({"ok": bool(link), "url": link or fallback,
+                                            "direct": bool(link)},
+                                           ensure_ascii=False))
+            except Exception as e:
+                # 网络抖动/接口变更：给通用页，前端照样能打开让用户手输
+                self._send(200, json.dumps({"ok": True, "url": fallback, "direct": False,
+                                            "msg": str(e)}, ensure_ascii=False))
+            return
+
         # ---------- 官网按钮：开该型号对应的官网产品页（2026-11-03 用户令「不是对应图」） ----------
         if path == "/api/openweb":
             q = urllib.parse.parse_qs(u.query)

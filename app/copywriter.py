@@ -1161,6 +1161,68 @@ def _book_fetch(model, log):
     # 「形态不符」跳过；数据=同目录 prod.json 物料树）
     if "/washShare/ies/" in url:
         return _book_washerh5(model, model_eff, url, pcode, nm_eff, hdrs, log)
+    # 3.5 obs-cpzx 单页 H5 说明书（2026-12-02 CS34B2U1 实锤：getProDescription 返回
+    # file.c.haier.net/obs-cpzx/materialprod/edocs/<物料码>/<物料码>.html——整本书就一页
+    # HTML，内容按 section 分章（第一印象/用前准备/日常使用/维护保养/答疑解惑），
+    # 图走相对路径 images/haier/<物料码>/*.jpg、懒加载 data-src。原四种形态全吃不到它
+    # （走到 SUMEBookMap 检查报「不是 SUMEBookMap 形态」跳过 → 说明书目录全空）。
+    # 收法：导航章节当节点名，img 按位置归属最近 section；title 做防串机（必须含型号）。
+    if "/edocs/" in url or "file.c.haier.net" in (pr.netloc or ""):
+        _polite_wait(url)
+        try:
+            req = urllib.request.Request(url, headers=hdrs)
+            with urlopen_ssl(req, timeout=20) as r:
+                html = r.read().decode("utf-8", "replace")
+        except Exception as ex:
+            log("单页说明书拉取失败：%s" % str(ex)[:80])
+            return {}
+        _t = re.search(r"<title>([^<]*)</title>", html, re.I)
+        _root = str(_t.group(1) or "").strip() if _t else ""
+        _root_nm = norm_model(_root.replace("说明书", "").replace("使用说明书", ""))
+        if not (_root_nm and nm_eff in _root_nm):
+            log("单页说明书型号对不上（title %s 不含 %s），弃用" % (_root, model_eff))
+            return {}
+        _base_u = url.rsplit("/", 1)[0] + "/"
+        # 章节：导航 <a href="#id">标题</a>（去重保序）
+        _secs = []
+        for _sid, _ttl in re.findall(r'<a[^>]+href="#([\w-]+)"[^>]*>([^<]{2,20})</a>', html):
+            if _ttl and ("#" + _sid) not in html[:html.find('href="#' + _sid + '"')] and \
+                    all(_sid != s for s, _ in _secs):
+                _secs.append((_sid, _ttl))
+        _sec_pos = [(html.find('id="%s"' % s), t) for s, t in _secs]
+        _sec_pos = [(p, t) for p, t in _sec_pos if p >= 0]
+        imgs, size_imgs, manual = [], [], []
+        seen_i = set()
+        for m in re.finditer(r'<img[^>]+?(?:data-src|src)=["\']([^"\']+\.(?:jpe?g|png|webp))["\']',
+                             html, re.I):
+            sl = m.group(1).lower()
+            if "blank.png" in sl or "icon" in sl or "logo" in sl or "favicon" in sl \
+                    or re.search(r"(arr\d?|signal|saoma|mast_|clearicon|searchicon|"
+                                 r"toptitle|eleinstruction|bottomimg)", sl):
+                continue   # 壳装饰图（导航箭头/扫码引导等），不是说明书内容
+            u2 = urllib.parse.urljoin(_base_u, m.group(1))
+            if u2 in seen_i or not re.search(r"\.(png|jpe?g|webp)(\?|$)", u2, re.I):
+                continue
+            seen_i.add(u2)
+            n = "说明书"
+            for p, t in _sec_pos:
+                if p < m.start():
+                    n = t
+            if any(w in n for w in ("尺寸", "安装", "用前准备", "参数")):
+                size_imgs.append((n, u2))
+            imgs.append((n, u2))
+        if not imgs:
+            log("单页说明书没有收到图（页面形态再变），跳过")
+            return {}
+        # 说明要点：章节标题+书名给个基本盘（单页书正文多为图，文字有限）
+        manual = [_root] + [t for _, t in _secs]
+        log("单页说明书全量：图 %d 张（尺寸/安装 %d）" % (len(imgs), len(size_imgs)))
+        try:
+            _book_dump(model, imgs, size_imgs, log)
+        except Exception as _e:
+            log("说明书图全量落盘异常：%r" % (_e,))
+        return {"rows": [], "imgs": imgs, "size_imgs": size_imgs, "manual": manual,
+                "dim_table": [], "url": url, "pcode": pcode, "brand": "", "root": _root}
     # 4. SUMEBookMap 树
     pr = urllib.parse.urlparse(url)
     segs = [s for s in pr.path.split("/") if s]

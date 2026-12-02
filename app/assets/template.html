@@ -4240,6 +4240,7 @@ function renderItem(it){
     + (pok('calc') ? '<button class="copy" data-copy="' + it._uid + '">复制</button>' : '')
     + (pok('kitset') ? '<button class="copy" data-baodoc="' + esc(it.c) + '" title="宝套图（独立工具）：蓝底四张 + 暗角聚光四张，一个窗里全看到">宝</button>' : '')
     + (_adm && pok('kitset') ? '<button class="copy" data-kitflush="' + esc(it.c) + '" title="只清这台的抓取/文案缓存并全部重出（手选图/主图/说明书/抓取图保留，约1-3分钟，仅管理号）">清缓存重出</button>' : '')
+    + '<button class="markbtn" data-manual="' + esc(it.c) + '" title="打开这台机器对应的海尔电子说明书（官方接口直查型号，失败退通用页）">说明书</button>'
     + '<button class="markbtn gw" data-gwview="' + esc(it.c) + '" title="打开这台机器对应的官网产品页（没记录就用必应搜型号）">官网</button>'
     + '</span></div>'
     + '<div class="tags">'
@@ -8864,6 +8865,25 @@ listEl.addEventListener('click', function(e){
     /* 官网图库入口（2026-11-03 用户令「按键对应的是我的机型，不是打开官网」）：
        看这台机器从官网/欣盛/中关村抓回来的图，点一张可设为主图 */
     openGwView(gw.getAttribute('data-gwview'));
+    return;
+  }
+  var mn = e.target.closest('[data-manual]');
+  if (mn){
+    /* 说明书入口（2026-12-02 用户令）：海尔官方电子说明书直链——后端两步官方接口
+       （型号→物料码→说明书 H5）拿直链，系统浏览器打开；接口没这台就退通用页手输 */
+    var _mnm = mn.getAttribute('data-manual');
+    toastMsg('正在找 ' + _mnm + ' 的电子说明书…');
+    fetch('/api/manual?model=' + encodeURIComponent(_mnm))
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        var u = String((j && j.url) || '');
+        if (!u){ toastMsg('没找到这台的电子说明书'); return; }
+        toastMsg(j.direct ? '打开电子说明书…' : '没查到直链，打开通用页（输型号即可）…');
+        fetch('/api/openweb?u=' + encodeURIComponent(u));
+        mn.disabled = false;
+      })
+      .catch(function(){ toastMsg('查电子说明书失败，稍后再点'); mn.disabled = false; });
+    mn.disabled = true;
     return;
   }
   var bb = e.target.closest('[data-baodoc]');

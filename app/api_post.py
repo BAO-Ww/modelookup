@@ -765,26 +765,30 @@ class ApiPostMixin:
                 def _clip_files_mac(paths):
                     # 2026-12-01 Mac 修复（用户报「复制图片报 No module named
                     # win32clipboard」）：原实现写死 pywin32，Mac 上 import 直接炸。
-                    # 走系统自带 osascript(JXA) 写 NSPasteboard：
-                    #   多张 = 文件 URL 数组（等效 Win 的 CF_HDROP，Finder/网页上传框
-                    #          粘贴=文件）；单张 = 再补一份 PNG 图像数据，聊天/网页
-                    #          Ctrl+V 直接出图。零第三方依赖。
+                    # 走系统自带 osascript(JXA) 写 NSPasteboard。
+                    # 2026-12-02 用户令「复制图片要复制四张」：原来多张只写文件 URL
+                    # （Finder 粘贴=文件），剪贴板里没有图像数据——闲鱼网页/微信粘贴
+                    # 只认图像数据，四张粘不出来。改为每张图一个独立 NSPasteboardItem
+                    # （PNG 图像数据 + 文件 URL 双写）：聊天/网页 Ctrl+V 一次出四张，
+                    # Finder 粘贴出四个文件。零第三方依赖（本机 NSPasteboard 4-item
+                    # 实测：每 item public.png+public.file-url 全带齐）。
                     import subprocess
-                    adds = "".join(
-                        "arr.addObject($.NSURL.fileURLWithPath(%s));" % json.dumps(p)
-                        for p in paths)
-                    js = (
-                        "ObjC.import('AppKit');"
-                        "var pb=$.NSPasteboard.generalPasteboard;"
-                        "pb.clearContents;"
-                        "var arr=$.NSMutableArray.alloc.init;"
-                        + adds +
-                        "var ok=pb.writeObjects(arr);"
-                        "ok?'OK':'FAIL'")
-                    if len(paths) == 1 and os.path.isfile(paths[0]):
-                        js += (";var d=$.NSData.dataWithContentsOfFile(%s);"
-                               "(d&&!d.isNil())?pb.setDataForType(d,$.NSPasteboardTypePNG):0" % json.dumps(paths[0]))
-                    r = subprocess.run(["/usr/bin/osascript", "-l", "JavaScript", "-e", js],
+                    stmts = ["ObjC.import('AppKit');",
+                             "var pb=$.NSPasteboard.generalPasteboard;",
+                             "pb.clearContents;",
+                             "var arr=$.NSMutableArray.alloc.init;"]
+                    for i, p in enumerate(paths, 1):
+                        jp = json.dumps(p)
+                        stmts.append(
+                            "var it%d=$.NSPasteboardItem.alloc.init;"
+                            "it%d.setDataForType($.NSData.dataWithContentsOfFile(%s),"
+                            "$.NSPasteboardTypePNG);"
+                            "it%d.setDataForType($.NSURL.fileURLWithPath(%s).dataRepresentation,"
+                            "$.NSPasteboardTypeFileURL);"
+                            "arr.addObject(it%d);" % (i, i, jp, i, jp, i))
+                    stmts.append("pb.writeObjects(arr)?'OK':'FAIL'")
+                    r = subprocess.run(["/usr/bin/osascript", "-l", "JavaScript",
+                                        "-e", "".join(stmts)],
                                        capture_output=True, timeout=15)
                     out = (r.stdout or b"").decode("utf-8", "ignore").strip()
                     if r.returncode != 0 or out != "OK":
