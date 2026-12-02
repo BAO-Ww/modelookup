@@ -426,14 +426,65 @@ def _enhance_white_machine(img):
     return out
 
 
+# 2026-12-02 用户实锤「东星斑的机图好好的，科科的又糊又脏」：
+# 聚光链 pei_ai9.load_cut 会把白底照片本地抠成透明（_white_matte 泛洪抠图+羽化），
+# 机器像素零改动；科科链原来只 defringe——白底矩形连机器周围的浅灰过渡一起贴，
+# 白场提拉把脸部渐变拉出斑驳（CWC8-B27WEU1 右侧脏灰带实锤）。
+# 现在科科与聚光同源：贴图前一律过 load_cut。带 tobytes 指纹缓存——
+# 一次生成四张图共用同一张产品图，只抠一遍（纯 Python 泛洪 fill 1536² 约 1-3 秒）。
+_CUT_CACHE = {}
+
+
+def _paste_prep(img):
+    """与聚光链同源：load_cut 走同一条代码路径（透明图 bbox 裁 / 白底照片抠透明）。
+    load_cut 只收文件路径 → 内存图写临时 PNG 再喂（聚光每次生成也是从盘上读的）。
+    指纹缓存：一次生成四张图共用同一张产品图，只抠一遍。"""
+    try:
+        key = hash(img.tobytes())
+        got = _CUT_CACHE.get(key)
+        if got is None:
+            import pei_ai9 as _a9
+            import tempfile as _tf
+            _fd, _fp = _tf.mkstemp(suffix=".png")
+            try:
+                os.close(_fd)
+                img.convert("RGBA").save(_fp)
+                got = _a9.load_cut(_fp, matting=True)
+            finally:
+                try:
+                    os.unlink(_fp)
+                except OSError:
+                    pass
+            _CUT_CACHE.clear()
+            _CUT_CACHE[key] = got
+        return got.copy()
+    except Exception:
+        try:
+            return pei_core.defringe_white(_crop_prod(img))
+        except Exception:
+            return img
+
+
 def _paste_product(C, img, cx, bottom_y, target_h, max_w=1080):
-    # defringe_white 自带透明渲染图判定（2026-11-24 下沉进 pei_core，蓝底/聚光通用）
-    img = pei_core.defringe_white(_crop_prod(img))
+    # 2026-12-02：与聚光链同源——load_cut（透明图直接 bbox 裁；白底照片本地抠透明），
+    # 机器像素零改动，机器周围的白底/浅灰过渡不再跟着贴上来
+    img = _paste_prep(img)
+    # 与聚光 place_band 同序的 defringe（端面浅灰拉白）；自带透明图保护，抠好的图原样返回
+    try:
+        import pei_core as _pc
+        img = _pc.defringe_white(img)
+    except Exception:
+        pass
     w, h = img.size
     if h < 10:
         return
     # 高度卡 target_h、宽度卡 max_w（电视等 16:9 横图按高放会糊满整卡，2026-10-22 实锤）
     sc = min(target_h / float(h), max_w / float(w))
+    # 原生尺寸优先（同 pei_ai9.place_band 2026-11-13「聚光的机器虚了」实锤）：
+    # 放大 ≤15% 的微放大直接放弃按原生贴——微放大正是「比东星斑虚」的来源；
+    # 素材太小（>15% 放大）才真放大，走下面 >3% 补锐化
+    if sc > 1.0 and sc <= 1.15:
+        sc = 1.0
     im2 = img.resize((max(1, int(w * sc)), max(1, int(h * sc))), Image.LANCZOS)
     try:
         # 放大贴图补一道锐化（2026-11-13，同 pei_ai9.place_band）；缩小贴图不补
@@ -472,21 +523,11 @@ def _render_img1(cfg, prod, out, safe=False, tone=None, ting=False):
     else:
         _pill_fill = (46, 107, 230, 242)
         _accent = BLUE
-    # 2026-11-24 用户令二改「不要底色的情况下显得机器明显」：渐变底撤掉，
-    # 白机也回归纯白底；机器的「明显」改由投影承担（_white_machine 时画柔焦
-    # 深投影，替代原来的浅椭圆），轮廓靠影子与机身明暗差撑起来
-    try:
-        # 透明 PNG 直接 convert("L") 透明区变黑、平均亮度被拉低（2026-11-24 实锤
-        # 白机检测永不触发）——先垫白再算，白机垫白后整图 ≈250+ 必触发
-        _lum = sum(_flat_white(prod).convert("L").resize((48, 48)).getdata()) / 2304.0
-    except Exception:
-        _lum = 0
-    _white_machine = _lum > 240
-    # 白机底色跟聚光同款纸感白（2026-11-24 用户实锤「聚光的就很完美，蓝底的机图还是有」）：
-    # 纯白底 255 和白机渐变末端 255 零对比融底；聚光底 paper_bg=纸感白 248，亮部对比
-    # 7 个灰阶天然出轮廓。非白机照旧纯白底。水印开着时两个入口烘的水印一致。
-    C = (wm_paper.paper_bg_wm(1080, 1080, "blue") if _white_machine
-         else wm_paper.white_bg_wm(1080, 1080, "blue"))   # 烘底水印：水印只进底色，机器/字后铺盖住
+    # 2026-12-02 用户令「选的图是什么样的你就弄出什么样子的，不要改图」+「科科的
+    # 都不需要那个阴影」：撤掉 2026-11-24 的白机三件套（纸感白底/真投影/局部增强）。
+    # 底=纯白，机图只做裁边+缩放落位，不加影子、不做增强——长什么样完全由选的
+    # 抠图自己决定，轮廓靠抠图自带的明暗边撑。
+    C = wm_paper.white_bg_wm(1080, 1080, "blue")   # 烘底水印：水印只进底色，机器/字后铺盖住
     d = ImageDraw.Draw(C)
     # 左上角品牌 logo（2026-11-13 用户令「左上角海尔品牌就加海尔的logo」）：
     # 海尔/卡萨帝/统帅一律贴 logo 图（本家蓝底也贴），其他品牌退回原文字
@@ -504,13 +545,16 @@ def _render_img1(cfg, prod, out, safe=False, tone=None, ting=False):
     # 电视等 16:9 横图实际渲染高远小于 th，按 th 定位会沉底/偏移——用实际高定位（2026-10-22）
     # 大方块（洗碗机等高宽都大的深色机身）再整体缩到 680 高，别顶页眉别压字（CWY15 实锤）
     # 预算用裁完边的内容尺寸（2026-10-28）：原图透明边距会让预算高偏小、机器顶到页眉
+    # 2026-12-02 二次实锤「好多了但还是没东星斑干净」：_crop_prod 的 _white_to_alpha
+    # 是逐像素阈值抠图（min(r,g,b)≥242 一律打透明），机身内部白面/浅灰渐变也被打成
+    # 透明半透明——贴白底后斑驳发虚。聚光链的 _white_matte 是边缘泛洪抠图（只抠从
+    # 边上进得来的白底，机身内部零改动+羽化）。预算仍用 _crop_prod 尺寸（算 h_act
+    # 定位），贴图改喂**原始图**走 load_cut——与聚光完全同源，阈值抠图不碰机器像素。
+    _prod_raw = prod
     prod = _crop_prod(prod)
-    if _white_machine:
-        # 2026-11-24 用户选定：真机图局部增强（高光压平+边缘灰线+锐化），形状零改动
-        prod = _enhance_white_machine(prod)
     try:
         _pw, _ph = prod.size
-        sc = min(th / float(_ph), 960.0 / _pw)
+        sc = min(th / float(_ph), 1008.0 / _pw)
         h_act = _ph * sc
         if h_act > 680 and _pw * sc > 640:
             h_act = 680.0
@@ -540,18 +584,9 @@ def _render_img1(cfg, prod, out, safe=False, tone=None, ting=False):
         d.text((74, 142), cfg.get("model") or "", font=_font(F_BOLD, 26), fill=INK, anchor="lm")
     # 2026-11-03 旧令「胶囊必超机图」已作废（2026-11-04 用户令：方块贴字、可以小，
     # 机器要露出来）——不再按机图宽反推最小宽和字号。
-    if _white_machine:
-        # 2026-11-24 用户令「首图一定要看得出机型长什么样」→ 白机画真投影：
-        # 蓝灰柔焦椭圆，机器落在影子上立体、轮廓跳出来；纯白底上影子是
-        # 唯一的对比来源，比渐变底时代再加重一档（alpha 130→165）
-        _sh = Image.new("RGBA", (720, 110), (0, 0, 0, 0))
-        _sd = ImageDraw.Draw(_sh)
-        _sd.ellipse([50, 30, 670, 86], fill=(74, 94, 130, 165))
-        _sh = _sh.filter(ImageFilter.GaussianBlur(14))
-        C.paste(_sh, (int(540 - 360), int(bottom - 52)), _sh)
-    else:
-        d.ellipse([540 - 280, bottom - 28, 540 + 280, bottom + 2], fill=(238, 240, 243))
-    _paste_product(C, prod, 540, bottom, h_act, max_w=960)
+    # 2026-12-02 用户令「科科的都不需要那个阴影」：白机真投影/非白机浅椭圆全撤——
+    # 机器直接落在纯白底上，没有任何影子。
+    _paste_product(C, _prod_raw, 540, bottom, h_act, max_w=1008)
     ov = Image.new("RGBA", C.size, (0, 0, 0, 0))
     od = ImageDraw.Draw(ov)
     # safe=AI 复检保守档（2026-10-29 用户令「蓝底也要接上」）：标题胶囊/底部行字号
@@ -611,8 +646,7 @@ def _render_img1(cfg, prod, out, safe=False, tone=None, ting=False):
             h = _pill_center(od, 540, y0, s_, _line_fonts[i], pad_x=34, fill=_pill_fill)
         y0 += h + 18
     C = Image.alpha_composite(C.convert("RGBA"), ov).convert("RGB")
-    d = ImageDraw.Draw(C)
-    d.text((540, 962), cfg["features_line"], font=_font(F_REG, 27 if safe else 31), fill=INK, anchor="ma")
+    # 2026-11-28 用户令「所有的首图都不要这些」：首图底部 features_line 卖点行删除
     wm_paper.stamp_save(C, out, 95)
 
 
@@ -737,6 +771,8 @@ def _render_img2(cfg, prod, out, safe=False):
     th2 = cfg.get("img2_h", 640)
     # 定位预算用裁完边的内容尺寸（2026-10-28 实锤）：原图透明边距大时预算高偏小，
     # 机器实际贴出来上沿顶进「核心参数」标题——先裁再算，所见即所得
+    # 2026-12-02：贴图喂原始图走 load_cut（同 img1，阈值抠图不碰机器像素）
+    _prod_raw2 = prod
     prod = _crop_prod(prod)
     try:
         _pw2, _ph2 = prod.size
@@ -745,7 +781,7 @@ def _render_img2(cfg, prod, out, safe=False):
         h2_act = th2
     bottom2, _ = _place(h2_act, 850, top_min=250)
     d.ellipse([270 - 150, bottom2 - 24, 270 + 150, bottom2 + 6], fill=(243, 244, 246))
-    _paste_product(C, prod, 270, bottom2, th2, max_w=440)
+    _paste_product(C, _prod_raw2, 270, bottom2, th2, max_w=440)
     x0, y0, cw = 520, 246, 500
     _fk = 23 if safe else 26
     _fv = 20 if safe else 23
@@ -1341,7 +1377,9 @@ def _wp_img2(cfg, prod, out, tone, ting=False):
     d.text((64, 116), "核 心 参 数", font=_font(F_BOLD, 42), fill=INK, anchor="lm")
     d.rounded_rectangle([64, 158, 154, 164], 3, fill=A["ac"])
     d.text((1016, 118), "S P E C S", font=_serif(18, False), fill=A["ac"], anchor="rm")
+    # 2026-12-02：贴图喂原始图走 load_cut（同 img1，阈值抠图不碰机器像素）
     prod2 = _crop_prod(prod)
+    _prod_raw3 = prod
     try:
         _pw3, _ph3 = prod2.size
         h3 = _ph3 * min(520.0 / _ph3, 380.0 / _pw3)
@@ -1349,7 +1387,7 @@ def _wp_img2(cfg, prod, out, tone, ting=False):
         h3 = 520.0
     bottom3, _ = _place(h3, 880, top_min=240)
     d.ellipse([250 - 160, bottom3 - 24, 250 + 160, bottom3 + 6], fill=A["tint"])
-    _paste_product(C, prod2, 250, bottom3, 520, max_w=380)
+    _paste_product(C, _prod_raw3, 250, bottom3, 520, max_w=380)
     rows = _curate_param_rows(_wv_fix_rows(cfg.get("params_rows")), 6)
     x0, x1, y0, rh = 470, 1020, 208, 84
     for i, (k, v) in enumerate(rows):
@@ -4787,6 +4825,18 @@ def _ai_kk_copy(model, brand, cat, cap, dims, pd, info, sp, log=None):
                "若标题或品类词与参数表冲突（例：标题写烘干机，参数表是 制热水能力/水箱/"
                "热泵制热 → 热泵热水器），一律按参数表品类写卖点，标题里的错误品类词"
                "绝不带进卖点。\n")
+    # 2026-12-02 用户令「两列写的是一样的」实锤（8套/920W/水效2级 换皮复读）：
+    # 东星斑/文案三已落库的「数字+单位」参数事实，科科重跑时绝不许再围绕它写。
+    try:
+        _ua_kk = set()
+        for _k2 in ('l', 'x', 's'):
+            _cd = _cw._load_kind_cache(model, _k2) or {}
+            for _key2 in ('titles', 'points'):
+                for _t in (_cd.get(_key2) or []):
+                    _ua_kk |= _cw._line_anchors(_t, model)
+        prompt += _cw._anchors_block(_ua_kk, '东星斑/文案三')
+    except Exception:
+        _ua_kk = set()
     try:
         # 2026-11-27 用户令：科科文案切硅基 GLM-Z1-9B-0414（与东星斑份同模型不同人设）
         raw = _cw._z1_chat(prompt)
@@ -4817,6 +4867,18 @@ def _ai_kk_copy(model, brand, cat, cap, dims, pd, info, sp, log=None):
             points = _jarr("points")
             log("AI 科科份 JSON 有瑕疵，容错提取：titles %d / points %d"
                 % (len(titles), len(points)))
+        # —— 锚点级撞车预剔（2026-12-02 用户令「两列写的是一样的」）：AI 无视禁写
+        # 清单还把东星斑已用的参数事实（8套/920W/2级）换皮复读 → 整条先剔，
+        # 剔完不足 4 条走下面的「<4 回退模板链」。标题不剔（标题必须含容量/型号，
+        # 锚点重叠天然难免，比对的是卖点列）。
+        if _ua_kk:
+            _pts_pre = []
+            for _p in points:
+                if _cw._line_anchors(_p, model) & _ua_kk:
+                    log("科科卖点换皮撞车剔除（参数已被东星斑用掉）：%s" % _p)
+                    continue
+                _pts_pre.append(_p)
+            points = _pts_pre
         # rows 双格式收口：rows_text（["k|v",…] 新格式，字符串数组 Z1 最稳）优先，
         # 旧 rows（[{"k","v"}]）兼容
         _rows_in = _jarr("rows_text") if not j else list(j.get("rows_text") or [])

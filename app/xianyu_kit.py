@@ -138,7 +138,7 @@ def gen_cover(prod, l1, l2, model, brand, cap, logo, feat="", cat=""):
     _title = str(l1 or "").strip() or ((str(brand or "").strip() + str(cat or "").strip()) or model)
     header(im, d, _title, "%s · %s" % (model, brand) if brand else model,
            cap or "", logo)
-    d.rounded_rectangle((30, 168, 1050, 1020), radius=20,
+    d.rounded_rectangle((30, 168, 1050, 1044), radius=20,
                         fill=CARD, outline=LIGHT, width=2)
     if prod is not None:
         try:
@@ -158,10 +158,7 @@ def gen_cover(prod, l1, l2, model, brand, cap, logo, feat="", cat=""):
     bases = {3: [48, 60, 40], 2: [48, 60], 1: [56]}
     for t, cy, b0 in zip(caps, ys, bases.get(len(caps), [56] * len(caps))):
         pill_yellow(im, d, 540, cy, t, b0)
-    ft = str(feat or "").strip()
-    if ft:
-        _fs = _fit(d, ft, 28, 940, bold=False)
-        d.text((540, 1049), ft, font=R(_fs), fill=INK, anchor="mm")
+    # 2026-11-28 用户令「所有的首图都不要这些」：底部 features_line 卖点行删除
     return im
 
 

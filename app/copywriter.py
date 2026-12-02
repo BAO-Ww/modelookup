@@ -2501,12 +2501,20 @@ def glm_copy(model, kind, data, log):
     # 直接喂给 AI——它看不见别列写了什么才是全列撞车的病根。
     _kk2 = _kk(kind)
     _others = _other_copy_lines(model, _kk2) + (_blue_points(model) or [])
+    # 2026-12-02 锚点级禁写：蓝底/科科已用掉的「数字+单位」事实（8套/920W/2级），
+    # 本列绝不再写（换皮也算撞）。仅对 l 列启用——x 是 l 的排版衍生、s 是同机样机
+    # 口径，事实重叠是设计内，不做锚点互斥。
+    _used_anchors = set()
+    if _kk2 == 'l':
+        for _ol in _blue_points(model) or []:
+            _used_anchors |= _line_anchors(_ol, model)
     _ban_block = ""
     if _others:
         _ban_block = ("\n\n【另一列已发出的文案——禁复用清单】下面这些句子已经用在别的列了，"
                       "你不许再写意思相同或连续7字以上相同的句子（型号/品牌/容积这类硬指标数字除外），"
                       "每条卖点必须换角度、换句式、换措辞重新写（仍只许写参数事实，不许编场景）：\n"
                       + "\n".join("- " + o for o in _others[:30]))
+    _ban_block += _anchors_block(_used_anchors, '科科/蓝底')
     # 真参数词表（2026-11-17）：参数值/参数名里 ≥3 字的实词——无数字卖点命中即放行
     # （「洗烘一体」「一级能效」是真参数不带数字，不该被当空话剔）。值为「暂无数据」
     # 的参数整条不算（机器可能压根没有，AI 提了反而是编造）。
@@ -2573,13 +2581,20 @@ def glm_copy(model, kind, data, log):
         else:
             _nd = sum(1 for _l in (res['titles'] + res['points'])
                       if _is_dup_line(_l, _others, model, brand)) if _others else 0
-            score = 10 + len(res['points']) + len(res['titles']) - 3 * _nd
+            # 2026-12-02：锚点级撞车同样计入罚分（换皮重复一条 -2，与文字撞车同权压）
+            _na = 0
+            if _used_anchors:
+                for _l in (res['points'] or []):
+                    if _line_anchors(_l, model) & _used_anchors:
+                        _na += 1
+            score = 10 + len(res['points']) + len(res['titles']) - 3 * _nd - 2 * _na
         if score > best_score:
             best, best_score = res, score
-        if len(res['points']) >= 5 and (not _others or _nd <= 1):
+        if len(res['points']) >= 5 and (not _others or (_nd <= 1 and _na == 0)):
             break
-        if _others and _nd:
-            log("第 %d 次生成跟其他列撞车 %d 条，重试换角度" % (attempt + 1, _nd))
+        if _others and (_nd or _na):
+            log("第 %d 次生成跟其他列撞车（文字 %d 条 / 换皮参数 %d 条），重试换角度"
+                % (attempt + 1, _nd, _na))
         log("第 %d 次生成质量不够（卖点 %d/5，空话或无数字被剔）" % (attempt + 1, len(res['points'])))
     res = best or {'titles': [], 'points': [], 'xhs': []}
     dropped = ((3 - len(res['titles'])) + (8 - len(res['points'])))
@@ -2677,6 +2692,50 @@ def _ptkey(s):
     「10kg大容量，床单被罩一次洗完」这类换皮重复也要拦住。"""
     t = re.sub(r"[，,。；;：:、\s]+", "", str(s))
     return t.replace("公斤", "kg").replace("KG", "kg").lower()
+
+
+# ---------- 参数锚点级撞车（2026-12-02 用户令「两列写的是一样的」实锤）----------
+# 「8套容量，一家五口的食材装得下」vs「餐具装载容量8套，满足家庭日常使用需求」
+# 连续 7 字比对抓不住（最长公共段 6 字），实质是同一参数事实换皮复读。
+# 判定粒度升到「数字+单位」锚点：8套 / 920W / 2级 / 0.05~1MPa——
+# 一个参数事实只许一列用，另一列必须换参数（型号里的数字不算，先剥型号再抓）。
+_ANCHOR_RE = re.compile(
+    r'(\d+(?:\.\d+)?(?:[~～–-]\d+(?:\.\d+)?)?)\s*'
+    r'(套|件|L|升|[kK][gG]|公斤|W|瓦|[kK][W]|V|伏|Hz|MPa|dB|分贝|mm|毫米|cm|厘米|'
+    r'寸|级|位|人|口|度|匹|年|月|小时|分钟|根|支|层|格|瓶|碗|次)')
+_ANCHOR_UNIT_NORM = {'公斤': 'kg', 'KG': 'kg', 'kG': 'kg',
+                     '升': 'L', '瓦': 'W', 'KW': 'kw', 'kW': 'kw',
+                     '伏': 'V', '分贝': 'dB', '毫米': 'mm', '厘米': 'cm'}
+
+
+def _line_anchors(line, model=''):
+    """抽一行文案里的参数锚点集 {(数值, 规范单位)}；型号全码先剥掉再抓。"""
+    s = str(line or '')
+    for _m in {str(model or '').strip()}:
+        if _m:
+            s = s.replace(_m, ' ')
+    try:
+        _nm = norm_model(model or '')
+        if _nm and _nm != str(model or '').strip():
+            s = s.replace(_nm, ' ')
+    except Exception:
+        pass
+    out = set()
+    for m in _ANCHOR_RE.finditer(s):
+        v = m.group(1).replace('～', '~').replace('–', '-')
+        out.add((v, _ANCHOR_UNIT_NORM.get(m.group(2), m.group(2))))
+    return out
+
+
+def _anchors_block(used, who='另一列'):
+    """喂给 AI 的「已占用参数事实」禁写清单段。"""
+    if not used:
+        return ""
+    _txt = "、".join(v + u for v, u in sorted(used)[:24])
+    return ("\n\n【已被%s用掉的参数事实——禁写清单】下面这些「数字+单位」参数事实已经写进另一列的卖点，"
+            "你绝不再围绕它们写（怎么改写措辞都算撞）：\n%s\n"
+            "你的卖点必须换别的参数写；参数不够用就从「用了省什么麻烦/好在哪」的角度写别的参数，"
+            "绝不许把上面这些数字再复述或换皮一遍。" % (who, _txt))
 
 
 # 2026-11-16 用户令「括号里面的加进去了干什么呢」：AI 爱在卖点后面补一句参数原名标注，
@@ -2778,13 +2837,17 @@ def _is_dup_line(line, others, model, brand):
 
 
 def _other_copy_lines(model, kk):
-    """其他列已发出的句子清单（kind 缓存 l/s/x 互查，供禁复用/硬过滤）。"""
+    """其他列已发出的句子清单（kind 缓存 l/s/x 互查，供禁复用/硬过滤）。
+    2026-12-02 修实锤：生成写 v7 缓存这里却只读 v4——跨列禁复用清单一直是空的，
+    三列撞车治理形同虚设。先读 v7，老档再回退 v4。"""
     nm = _safe_dir(norm_model(model) or model)
     out = []
     for k2 in ("l", "s", "x"):
         if k2 == kk:
             continue
-        f = os.path.join(copy_root(), "%s_%s_v4.json" % (nm, k2))
+        f = os.path.join(copy_root(), "%s_%s_v7.json" % (nm, k2))
+        if not os.path.isfile(f):
+            f = os.path.join(copy_root(), "%s_%s_v4.json" % (nm, k2))
         if not os.path.isfile(f):
             continue
         try:
@@ -2799,9 +2862,12 @@ def _other_copy_lines(model, kk):
 
 
 def _load_kind_cache(model, k):
-    """读指定列的文案缓存（读不到/坏了返回 {}），供文案三「按参数、改排版」复用。"""
+    """读指定列的文案缓存（读不到/坏了返回 {}），供文案三「按参数、改排版」复用。
+    2026-12-02：先读 v7（现行），老档回退 v4。"""
     nm = _safe_dir(norm_model(model) or model)
-    f = os.path.join(copy_root(), "%s_%s_v4.json" % (nm, k))
+    f = os.path.join(copy_root(), "%s_%s_v7.json" % (nm, k))
+    if not os.path.isfile(f):
+        f = os.path.join(copy_root(), "%s_%s_v4.json" % (nm, k))
     if not os.path.isfile(f):
         return {}
     try:
@@ -3308,6 +3374,19 @@ def generate(model, kind='l', force=0, log=None):
                 pts.append(_bp2)
         if log and len(pts) >= 3:
             log("无数据型号卖点保底：蓝底喂料换装补到 %d 条" % len(pts))
+    # 2026-12-02 锚点级硬过滤（先于文字撞车过滤）：东星斑（l）卖点把蓝底/科科已用
+    # 的「数字+单位」参数事实换皮复读 → 整条扔（模型 8套/920W/水效2级 全撞实锤）；
+    # 剔完不足 3 条才保留原序（条数优先）。
+    if kk == 'l' and not _x_layout:
+        _ua0 = set()
+        for _ol in (_blue_points(model) or []):
+            _ua0 |= _line_anchors(_ol, model)
+        if _ua0:
+            _ak2 = [p for p in pts if not (_line_anchors(p, model) & _ua0)]
+            if len(_ak2) >= 3 and len(_ak2) < len(pts):
+                if log:
+                    log("换皮参数撞车剔除 %d 条（锚点已被科科/蓝底用掉）" % (len(pts) - len(_ak2)))
+                pts = _ak2
     # 2026-11-20 三列撞车治理：AI 写完再硬过滤一遍——跟其他列/蓝底连续 7 字撞车的
     # 换皮句整条扔；剔完不足 3 条就回退（条数优先，撞车靠 prompt 禁复用清单压）。
     _oth2 = _other_copy_lines(model, kk) + (_blue_points(model) or [])
