@@ -324,8 +324,29 @@ class ApiGetMixin:
                 _r1 = _post("getProductBrandNameByProductCode", {"productCode": model})
                 _rows = [x for x in (_r1.get("data") or [])
                          if isinstance(x, dict) and x.get("productCode")]
-                if _rows:
-                    _r2 = _post("getProDescription", {"code": _rows[0]["productCode"]})
+                # 2026-12-03 错配修复（用户实锤「说明书怎么不是对应的型号」——打开的是
+                # 洗衣机 washerh5/FA08JM001）：接口模糊匹配会带回同码位其他产品，直接
+                # 取 data[0] 可能不是这台。挑选口径四级：① productModel 与型号归一
+                # （去空格+大写）全等且带 PDF 说明书 → ② 型号全等（没 PDF 也认，页面
+                # 本身就是说明书）→ ③ 带 PDF 的第一条 → ④ 兜底第一条。
+                def _norm_m(_s):
+                    return str(_s or "").replace(" ", "").replace("　", "").upper()
+                _nm0 = _norm_m(model)
+                _pick = None
+                for _ok in (
+                    lambda x: _norm_m(x.get("productModel")) == _nm0
+                    and str(x.get("pdfManualExist")) == "1",
+                    lambda x: _norm_m(x.get("productModel")) == _nm0,
+                    lambda x: str(x.get("pdfManualExist")) == "1",
+                ):
+                    _hit = [x for x in _rows if _ok(x)]
+                    if _hit:
+                        _pick = _hit[0]
+                        break
+                if _pick is None:
+                    _pick = _rows[0]
+                if _pick is not None:
+                    _r2 = _post("getProDescription", {"code": _pick["productCode"]})
                     link = str(_r2.get("resultMsg") or "").strip()
                     if link and not link.lower().startswith("http"):
                         link = ""
