@@ -6526,7 +6526,12 @@ def generate(model, force=0, log=None, chain="book", copyonly=0, pickdone=0, ski
                     page_url=(info or {}).get("url") or None,
                     kind=(info or {}).get("kind") or (info or {}).get("cat") or "",
                     force=1 if (force and not copyonly) else 0)
-                if not _prod2 or not _size2:
+                # 2026-12-02 CS34B2U1 死循环实锤：快照 props 空 → 落重抓兜底 →
+                # 兜底 need_pick 不认 skipsize=1 → 用户点「没尺寸图？自动画」
+                # → 重抓 → 又弹面板 → 无限循环（app.log 三轮实锤）。skipsize=1
+                # = 用户明确「无尺寸图出图」——主图缺才弹面板，尺寸图缺照直渲染
+                # （自动画=主图描线稿当尺寸图）。
+                if not _prod2 or (not _size2 and not skipsize):
                     _miss = (["主图"] if not _prod2 else []) + (["尺寸图"] if not _size2 else [])
                     try:
                         with io.open(os.path.join(mdir, "_state_pick.json"), "w",
@@ -6554,7 +6559,12 @@ def generate(model, force=0, log=None, chain="book", copyonly=0, pickdone=0, ski
                     page_url=(info or {}).get("url") or None,
                     kind=(info or {}).get("kind") or (info or {}).get("cat") or "",
                     force=1 if (force and not copyonly) else 0)
-                if not _prod2 or not _size2:
+                # 2026-12-02 CS34B2U1 死循环实锤：快照 props 空 → 落重抓兜底 →
+                # 兜底 need_pick 不认 skipsize=1 → 用户点「没尺寸图？自动画」
+                # → 重抓 → 又弹面板 → 无限循环（app.log 三轮实锤）。skipsize=1
+                # = 用户明确「无尺寸图出图」——主图缺才弹面板，尺寸图缺照直渲染
+                # （自动画=主图描线稿当尺寸图）。
+                if not _prod2 or (not _size2 and not skipsize):
                     _miss = (["主图"] if not _prod2 else []) + (["尺寸图"] if not _size2 else [])
                     try:
                         with io.open(os.path.join(mdir, "_state_pick.json"), "w",
