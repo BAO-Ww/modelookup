@@ -115,8 +115,10 @@ def _natf_sync_from_cloud(force=False):
             return
         with _LOCK:
             d = _load()
-            merged = {str(k): 1 for k in natf}
-            merged.update({str(k): 1 for k in d["natforce"]})   # 本地没推上去的暂留
+            # 2026-12-02 运费可定：值存运费数字（老数据 1=默认 100）。云端拉回的
+            # 键值原样合入（不再强转 1），本地已定的运费也原样保留。
+            merged = {str(k): v for k, v in (natf or {}).items()}
+            merged.update({str(k): v for k, v in d["natforce"].items()})
             if merged != d["natforce"]:
                 d["natforce"] = merged
                 _save()
@@ -124,26 +126,39 @@ def _natf_sync_from_cloud(force=False):
         pass
 
 
-def set_natforce(model, on):
+def set_natforce(model, on, fee=None):
+    """定死发全国（2026-11-21 管理号令）。2026-12-02 用户令「我要定运费」：
+    fee=运费数字（None/非法→按 1 存=默认 100），值随云端 D1 natf_global 全员同步。"""
     model = str(model or "").strip()
     if not model:
         return {"ok": False, "msg": "缺型号"}
+    _fee = 1
+    try:
+        if fee is not None and str(fee).strip() != "":
+            _fee = max(0, int(round(float(fee))))
+    except Exception:
+        _fee = 1
     with _LOCK:
         d = _load()
         if on:
-            d["natforce"][model] = 1
+            d["natforce"][model] = _fee
         else:
             d["natforce"].pop(model, None)
         _save()
-    log("misc", model, "发往定死全国：" + ("开" if on else "关"))
+    log("misc", model, "发往定死全国：" + ("开·%s运费" % (_fee if _fee != 1 else "100") if on else "关"))
     # 云端同步：管理号机器推，所有子用户机器开机/刷新时拉。失败不拦本地（本地先生效）。
     try:
         import cloud
-        natf, _err = cloud.natf_push(model, on)
+        _prev = dict(_load()["natforce"])
+        natf, _err = cloud.natf_push(model, on, fee=_fee if on else None)
         if natf is not None:
             with _LOCK:
                 d2 = _load()
-                d2["natforce"] = {str(k): 1 for k in natf}
+                d2["natforce"] = {str(k): v for k, v in natf.items()}
+                # 老 worker 不认 fee 会把值打回 1——本地已定的运费（>1）原样保留
+                for _k, _v in _prev.items():
+                    if isinstance(_v, (int, float)) and _v > 1                             and d2["natforce"].get(str(_k)) in (1, "1", None):
+                        d2["natforce"][str(_k)] = _v
                 _save()
     except Exception:
         pass

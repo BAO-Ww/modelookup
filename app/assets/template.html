@@ -1195,10 +1195,12 @@ function rememberXy(x){
   refreshXySel();
 }
 /* 挣的运费扣不扣（2026-11-02）：跟卡片 calcUpdate 同一套规则——
-   记录 nat=0（只发深莞惠）不扣；该口径不能发全国（「全国，含运费」族）不扣；其余扣 100 */
+   记录 nat=0（只发深莞惠）不扣；该口径不能发全国（「全国，含运费」族）不扣；其余扣运费。
+   2026-12-02 用户令「我要定运费」：定死发全国的型号按定的运费扣（natforceFeeOf），其余 100 */
 function earnFreight(mk, it, kind){
   if (mk && mk.nat === 0) return 0;
   if (!it || typeof canNationwide !== 'function') return 100;
+  if (typeof natforceFeeOf === 'function') return canNationwide(it, kind) ? natforceFeeOf(it) : 0;
   return canNationwide(it, kind) ? 100 : 0;
 }
 /* 卡片「已发布」后的小尾巴：多号时列出各号现价（点一个号 = 定价框改那个号的价） */
@@ -1949,8 +1951,8 @@ function calcHTML(it){
          只要有一个口径可发就先出勾选框，calcUpdate 按当前口径显隐+勾选；
          含税/全新机口径走卡级老规则。勾选状态已发布的跟记录走（nat） */
     + ((canNationwide(it) || canNationwide(it, 'l') || canNationwide(it, 's'))
-       ? '<label class="cfr" title="发深圳/东莞/惠州以外（广州、省内其他城市、全国）要加 100 运费，勾上就在利润里扣掉；只发深莞惠可以取消勾选">'
-         + '<input type="checkbox" class="cfrbox"' + (_nat ? ' checked' : '') + '> 发外地 −100运费</label>'
+       ? '<label class="cfr" title="发深圳/东莞/惠州以外（广州、省内其他城市、全国）要加运费（定死发全国的型号按定的运费，其余 100），勾上就在利润里扣掉；只发深莞惠可以取消勾选">'
+         + '<input type="checkbox" class="cfrbox" data-fee="' + natforceFeeOf(it) + '"' + (_nat ? ' checked' : '') + '> 发外地 −' + natforceFeeOf(it) + '运费</label>'
        : '')
     + '<span class="gpanel" hidden></span>'
     + '<span class="ci">平台费' + esc(feePctStr(acctOfKey(it.c))) + '% <b class="p-fee">—</b></span>'
@@ -1990,7 +1992,7 @@ function goalPrice(box){
   }
   var bn = (parseFloat(box.getAttribute('data-bnlb')) || 0) + (parseFloat(box.getAttribute('data-bnsb')) || 0);
   var cfr = box.querySelector('.cfrbox');
-  var freight = (cfr && cfr.checked) ? 100 : 0;
+  var freight = (cfr && cfr.checked) ? (parseFloat(cfr.getAttribute('data-fee')) || 100) : 0;  /* 2026-12-02：运费可定（data-fee），定死发全国按定的值扣 */
   /* 2026-12-01：平台费按这条记录所属闲鱼号的费率走（记录键=号名|口径） */
   var need = (gv + cost - bn + freight) / (1 - feeOf(acctOfKey(box.dataset.key)));
   var mp = goalMarginPct();
@@ -2036,13 +2038,13 @@ function calcUpdate(box){
   var bn = (parseFloat(box.getAttribute('data-bnlb')) || 0)
          + (parseFloat(box.getAttribute('data-bnsb')) || 0);
   // 发全国运费 100（卖家承担）：勾上就扣；只发深惠广莞的本地单取消勾选
-  var freight = (cfr && cfr.checked) ? 100 : 0;
+  var freight = (cfr && cfr.checked) ? (parseFloat(cfr.getAttribute('data-fee')) || 100) : 0;  /* 2026-12-02：运费可定（data-fee），定死发全国按定的值扣 */
   /* 2026-12-01：平台费按这条记录所属闲鱼号的费率走（记录键=号名|口径） */
   var _fee = feeOf(acctOfKey(box.dataset.key));
   var fee = round2(price * _fee), profit = round2(price - price * _fee - cost + bn - freight);
   var tags = [];
   if (bn > 0) tags.push('含奖' + money(bn));
-  if (freight) tags.push('已扣运费100');
+  if (freight) tags.push('已扣运费' + freight);
   feeEl.textContent = money(fee);
   outEl.textContent = (profit >= 0 ? '+' : '−') + money(Math.abs(profit)) + (tags.length ? '（' + tags.join(' · ') + '）' : '');
   outEl.className = 'p-out ' + (profit >= 0 ? 'pos' : 'neg');
@@ -3573,6 +3575,16 @@ function isNatForced(it){
   if (EX && EX.natforce && (EX.natforce[it.c] || EX.natforce[it.mo])) return true;
   return !!(_natForceSet[norm(it.mo || '')] || _natForceSet[norm(it.n || '')]);
 }
+/* 定死发全国的运费（2026-12-02 用户令「我定全国的，弹窗给我，我要定运费」）：
+   extras.natforce 值存运费数字（老数据 1 = 默认 100），硬编码 NAT_FORCE_MODELS
+   名单固定 100，非定死型号按默认 100（勾选框/利润扣减/发往牌/挣的运费全吃这个）。 */
+function natforceFeeOf(it){
+  if (EX && EX.natforce && it){
+    var v = EX.natforce[it.c] || EX.natforce[it.mo];
+    if (typeof v === 'number' && v > 0) return v;
+  }
+  return 100;
+}
 
 // 发货区域的展示文案（归一的用归一后的，其余照原文）
 function shipTextOf(it){
@@ -3881,9 +3893,11 @@ function renderItem(it){
      公布版没写的口径跟价格表。几个口径结论一致就并一块牌，
      有单独说法就单独注明（正品/滞销机/样机 前缀）。深莞惠包邮永远是底线牌。 */
   var natHTML = '';   /* 2026-11-21：底线牌改到最后统一前置，「全国 · 含运费」不再重复出深莞惠牌 */
-  /* 2026-11-21 用户令：定死「全国 · 100运费」的型号不读表，直接一块牌 */
+  /* 2026-11-21 用户令：定死「全国 · 100运费」的型号不读表，直接一块牌。
+     2026-12-02 用户令「我要定运费」：运费数字跟 extras.natforce 走（默认 100） */
   if (isNatForced(it)){
-    natHTML += '<span class="pill nat-y" title="全国都可发：深圳/东莞/惠州包邮，其余地区加 100 运费">全国 · 100运费</span> ';
+    var _nfee = natforceFeeOf(it);
+    natHTML += '<span class="pill nat-y" title="全国都可发：深圳/东莞/惠州包邮，其余地区加 ' + _nfee + ' 运费">全国 · ' + _nfee + '运费</span> ';
   } else {
   var _zTok = (function(){                       // 正品口径：价格表发货区域
     var s = String(it.ship == null ? '' : it.ship).trim();
@@ -10066,8 +10080,8 @@ function exBarHTML(it){
     /* 2026-11-26 用户令「把这两个也做成权限」：从写死 admin 改成权限键（账号管理里勾给谁谁有；
        管理号/升级的管理员 pok 恒真 = 永远有） */
     + (pok('hjdb') ? '<button class="exmini" data-excmp="' + esc(c) + '" title="所有闲鱼号（所有人的号）各定的什么价、差多少">号价对比</button>' : '')
-    + (pok('natforce') ? '<button class="exmini" data-exnat="' + esc(c) + '" title="发往不读表，直接定死「全国 · 100运费」；再点一次取消">'
-      + ((EX.natforce && EX.natforce[c]) ? '📍发全国·已定死' : '📍定死发全国') + '</button>' : '')
+    + (pok('natforce') ? '<button class="exmini" data-exnat="' + esc(c) + '" title="发往不读表，定死「全国 · N运费」（运费弹窗可定，默认 100；再点一次取消）">'
+      + ((EX.natforce && EX.natforce[c]) ? '📍发全国·定死' + natforceFeeOf({c: c}) + '运费' : '📍定死发全国') + '</button>' : '')
     + '<button class="exmini" data-exparam="' + esc(c) + '" title="官网抓到的原始参数、标题、卖点">参数对照</button>'
     + '<button class="exmini" data-excands="' + esc(c) + '" title="出图前先挑一张主图，别让 AI 自己选">挑主图</button>'
     + '<button class="exmini" data-exvers="' + esc(c) + '" title="存过的几版文案，随时换回来">文案版本</button>'
@@ -10077,14 +10091,27 @@ function exBarHTML(it){
 }
 
 /* ---------------- 定死发全国（2026-11-21 管理号令） ----------------
-   点一下：这台机器发往不读表，直接「全国 · 100运费」（发往牌/发全国筛选/运费勾选框三处都认）。
-   存 extras.natforce（本机 extras.json，跟标签/别名一个通道），再点一次取消。 */
+   点一下：这台机器发往不读表，直接「全国 · 运费」（发往牌/发全国筛选/运费勾选框三处都认）。
+   存 extras.natforce（本机 extras.json，跟标签/别名一个通道），再点一次取消。
+   2026-12-02 用户令「我定全国的，弹窗给我，我要定运费」：点定死时弹窗填运费
+   （默认 100，取消=不动），值存 natforce[model]（老数据 1 照旧按 100 用）。 */
 function toggleNatForce(c){
   var on = !(EX.natforce && EX.natforce[c]);
-  exPost({ act: 'natforce', m: c, on: on }).then(function(j){
+  var fee = null;
+  if (on){
+    var _inp = prompt('定死发全国——运费（元，默认 100）：', '100');
+    if (_inp === null) return;                     /* 取消 = 什么都不动 */
+    _inp = String(_inp).trim().replace(/[元,，\s]/g, '');
+    if (!_inp || isNaN(Number(_inp)) || Number(_inp) < 0){
+      alert('运费要是 0 以上的数字（默认 100），没定成');
+      return;
+    }
+    fee = Math.round(Number(_inp));
+  }
+  exPost({ act: 'natforce', m: c, on: on, fee: fee }).then(function(j){
     if (j && j.ok){
       EX.natforce = j.natforce || (EX.natforce || {});
-      if (on) EX.natforce[c] = 1; else delete EX.natforce[c];
+      if (on) EX.natforce[c] = (fee != null ? fee : 100); else delete EX.natforce[c];
       if (typeof run === 'function') run();          // 重画当前列表，发往牌当场变
     }
   });

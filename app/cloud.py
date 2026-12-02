@@ -270,9 +270,17 @@ def natf_pull(log=None):
         return None
 
 
-def natf_push(model, on, log=None):
-    """管理号写一条（worker 端校验 admin）。返回 (natf|None, err)。"""
-    j, err = cloud_req("/natf", "POST", {"c": model, "on": bool(on)}, timeout=30)
+def natf_push(model, on, log=None, fee=None):
+    """管理号写一条（worker 端校验 admin）。返回 (natf|None, err)。
+    2026-12-02 用户令「我要定运费」：fee=运费数字随条目上云（老 worker 忽略该字段
+    不报错，值回落 1=默认 100）。"""
+    _body = {"c": model, "on": bool(on)}
+    try:
+        if fee is not None:
+            _body["fee"] = max(0, int(round(float(fee))))
+    except Exception:
+        pass
+    j, err = cloud_req("/natf", "POST", _body, timeout=30)
     if err or not j or not j.get("ok"):
         return None, err or (j or {}).get("msg") or "推送失败"
     return j.get("natf") or {}, None
