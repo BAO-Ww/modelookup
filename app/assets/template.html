@@ -790,6 +790,14 @@ function acctOfKey(key){
   var i = s.indexOf('|');
   return i > 0 ? s.slice(0, i) : s;
 }
+/* 定价框平台费跟「当前选中的发布记录」的号走（2026-12-02 用户令「我在这里改了
+   这里也要变啊」——管理闲鱼号里把科科改成 0.6%，卡片上还挂 1.6%）：点过胶囊就
+   是那条记录的号（actXY），没记录/老「默认」退回卡键口径（老行为）。 */
+function calcAcctOf(c){
+  var _a = (typeof actXY === 'function') ? actXY(c) : null;
+  if (_a && _a.xy && _a.xy !== '默认') return _a.xy;
+  return acctOfKey(c);
+}
 function saveXyFees(){
   try { localStorage.setItem(xyFeesLSKey(), JSON.stringify(XY_FEES || {})); } catch(e){}
   try {
@@ -1955,7 +1963,7 @@ function calcHTML(it){
          + '<input type="checkbox" class="cfrbox" data-fee="' + natforceFeeOf(it) + '"' + (_nat ? ' checked' : '') + '> 发外地 −' + natforceFeeOf(it) + '运费</label>'
        : '')
     + '<span class="gpanel" hidden></span>'
-    + '<span class="ci">平台费' + esc(feePctStr(acctOfKey(it.c))) + '% <b class="p-fee">—</b></span>'
+    + '<span class="ci">平台费<span class="p-feepct">' + esc(feePctStr(calcAcctOf(it.c))) + '</span>% <b class="p-fee">—</b></span>'
     + '<span class="ci">挣 <b class="p-out">—</b></span>'
     + _beHTML
     + '</div>';
@@ -1994,7 +2002,7 @@ function goalPrice(box){
   var cfr = box.querySelector('.cfrbox');
   var freight = (cfr && cfr.checked) ? (parseFloat(cfr.getAttribute('data-fee')) || 100) : 0;  /* 2026-12-02：运费可定（data-fee），定死发全国按定的值扣 */
   /* 2026-12-01：平台费按这条记录所属闲鱼号的费率走（记录键=号名|口径） */
-  var need = (gv + cost - bn + freight) / (1 - feeOf(acctOfKey(box.dataset.key)));
+  var need = (gv + cost - bn + freight) / (1 - feeOf(calcAcctOf(box.dataset.key)));
   var mp = goalMarginPct();
   var list = mp > 0 ? need / (1 - mp) : need;
   /* 2026-11-02 用户令「我挣50怎么显示的不止50」：原「49/99 结尾」整档跳太高
@@ -2030,6 +2038,8 @@ function calcUpdate(box){
       if (_cfl) _cfl.hidden = true;
     }
   }
+  var _fpct = box.querySelector('.p-feepct');
+  if (_fpct) _fpct.textContent = feePctStr(calcAcctOf(box.dataset.key));   /* 2026-12-02：费率改了当场跟 */
   if (!isFinite(price) || price <= 0 || !isFinite(cost)){
     feeEl.textContent = '—'; outEl.textContent = '—'; outEl.className = 'p-out'; return;
   }
@@ -2040,7 +2050,7 @@ function calcUpdate(box){
   // 发全国运费 100（卖家承担）：勾上就扣；只发深惠广莞的本地单取消勾选
   var freight = (cfr && cfr.checked) ? (parseFloat(cfr.getAttribute('data-fee')) || 100) : 0;  /* 2026-12-02：运费可定（data-fee），定死发全国按定的值扣 */
   /* 2026-12-01：平台费按这条记录所属闲鱼号的费率走（记录键=号名|口径） */
-  var _fee = feeOf(acctOfKey(box.dataset.key));
+  var _fee = feeOf(calcAcctOf(box.dataset.key));
   var fee = round2(price * _fee), profit = round2(price - price * _fee - cost + bn - freight);
   var tags = [];
   if (bn > 0) tags.push('含奖' + money(bn));
