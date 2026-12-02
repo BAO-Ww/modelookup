@@ -2553,6 +2553,13 @@ def _gather_info_legacy(model, log, force=0):
 
                 for k, v in _glm_params(model, log):
 
+                    # 品类↔参数键矛盾闸（2026-12-02 CS34B2U1 实锤）：价格表品类
+                    # 权威先验，键与品类矛盾（灶不该有容量/内胆/烧烤）直接拒收
+                    if _cat_key_banned(model, str(k), info):
+                        if log:
+                            log("品类矛盾参数拒收：%s" % str(k)[:24])
+                        continue
+
                     if str(k).strip() not in {str(x).strip() for x, _ in (info.get("props") or [])}:
 
                         info.setdefault("props", []).append((str(k), str(v)))
@@ -4740,8 +4747,11 @@ _AI_KK_PROMPT = """你是闲鱼家电卖家「科科」的文案写手。产品�
    必须含：品类词（烘干机/冰箱/洗衣机…照【真实数据】写）+ 型号全码 + 成色词（{fresh}）+ 服务词（全国联保/原厂正品联保）。
 3) points：正好6条卖点（印在套图卖点格和文案区）。每条≤36字，格式「短名，一句话」
    （逗号前≤12字是格子标题，逗号后是卖点句）。每条锚定至少一个真实参数（数字或参数值进句子）；
-   允许轻场景与买家利益（「一家五口的食材装得下」「深夜拿饮料不用开大灯」），但场景必须由真实参数支撑
-   （容量/门体/变频/静音/除菌等），绝不许出现【真实数据】里没有的功能（禁止编「智能投放」「WIFI互联」这类）。
+   允许轻场景与买家利益，但场景必须由【真实数据】的品类和参数支撑。不给任何示例句——
+   照抄往期套路（任何品类都写「一家五口」「装得下」这类万能句）= 品类跑偏，整条毙。
+   绝不许出现【真实数据】里没有的功能（禁止编「智能投放」「WIFI互联」这类）；
+   品类主张必须与【真实数据】的品类一致——参数表里没有的部件/功能一个字不许写
+   （燃气灶没有内胆/烧烤/容量，烟机没有冷藏，热水器没有烘干）。
    不许写：极限词、价格承诺、参数名括号标注。
 4) 两份不能一样：禁止「参数名：参数值」式复读（那是东星斑的写法），要把参数翻译成买家听得懂的好处。
 5) rows：从【真实数据】参数表里挑 6-8 条最适合印在参数图上的主要参数（买家最关心的优先：
@@ -4768,6 +4778,10 @@ _CAT_CLAIMS = [
     (re.compile(r"洗碗|碗筷|碗篮"), ("洗碗机", "洗净比")),
     (re.compile(r"洗衣|脱水|洗涤"), ("洗衣", "洗净比", "洗涤", "脱水")),
     (re.compile(r"冷藏|冷冻|保鲜"), ("冷藏", "冷冻", "保鲜")),
+    # 2026-12-02 CS34B2U1 实锤（燃气灶文案写「纳米银内胆/烧烤模式」）：烤箱/微波炉
+    # 部件词必须有池内证据，配合联网搜参品类矛盾闸（_CAT_KEY_BANS）双保险。
+    (re.compile(r"内胆|烧烤|微波|烘焙|蒸烤|蒸汽"),
+     ("内胆", "烧烤", "微波", "烘焙", "蒸烤", "蒸汽", "蒸箱", "烤箱")),
 ]
 
 
@@ -6277,6 +6291,55 @@ def _cat_conflict(ks, props):
     return False
 
 
+# 品类↔参数键矛盾闸（2026-12-02 CS34B2U1 实锤：燃气灶参数池空，联网搜参把微波炉
+# 规格「额定容量34L/烧烤功率1000W/纳米银内胆」整批并进来——值在池里=「有据」，
+# 防编剔除/品类证据闸全放行，文案和参数卡整个写成烤箱。_CAT_POLLUTE 只在池里有
+# 品类证据时才拒外类键，拦不住「第一口」。这里以自家价格表品类做权威先验：
+# 品类认得出的机型，参数键命中该品类禁键 → 直接拒收。官网/说明书真参数天然
+# 不带这些键，同闸无害。左列命中价格表 cat+商品名即认，右列=禁入参数键特征。
+_CAT_KEY_BANS = (
+    ("灶", re.compile(r"容量|内胆|烧烤|微波|烘焙|蒸烤|蒸汽|洗涤|烘干|冷藏|冷冻|洗净|脱水|热泵|水箱|循环风量")),
+    ("油烟机", re.compile(r"额定容量|内胆|烧烤|微波|烘焙|蒸烤|洗涤|烘干|冷藏|冷冻|热泵|水箱")),
+    ("热水器", re.compile(r"烧烤|微波|烘焙|洗涤|烘干|冷藏|冷冻|洗净|脱水|循环风量|洗碗")),
+    ("冰箱", re.compile(r"烧烤|微波|烘焙|洗涤|烘干|洗碗|热负荷")),
+    ("冷柜", re.compile(r"烧烤|微波|烘焙|洗涤|烘干|洗碗|热负荷")),
+    ("洗衣机", re.compile(r"烧烤|微波|烘焙|冷藏|冷冻|洗碗|热负荷")),
+    ("洗碗机", re.compile(r"烧烤|微波|烘焙|冷藏|冷冻|热负荷")),
+    ("微波炉", re.compile(r"洗涤|烘干|冷藏|冷冻|洗净|热负荷")),
+    ("烤箱", re.compile(r"洗涤|烘干|冷藏|冷冻|洗净|热负荷")),
+)
+
+
+def _price_cat_txt(model):
+    """自家价格表认品类（cat 列 + 完整商品名），认不出返回空串。"""
+    try:
+        import payload as _pl
+        _nm2 = norm_model(model) or ""
+        for _r in (_pl.get_payload().get("rows") or []):
+            _mo = str(_r.get("mo") or _r.get("c") or "")
+            if _nm2 and norm_model(_mo) == _nm2:
+                return (str(_r.get("cat") or "") + " " + str(_r.get("n") or "")).strip()
+    except Exception:
+        pass
+    return ""
+
+
+def _cat_key_banned(model, ks, info=None):
+    """参数键 ks 是否与价格表/标题品类矛盾（矛盾=拒收，返回品类词；无品类先验返回 None）。
+    集成灶自带蒸/烤/容量，不在禁列——「灶」命中但「集成灶」也命中时放行。"""
+    _ctxt = _price_cat_txt(model)
+    if not _ctxt.strip():
+        for _src in ((info or {}).get("cat"), (info or {}).get("title")):
+            _ctxt += " " + str(_src or "")
+    if not _ctxt.strip():
+        return None
+    for _catw, _banre in _CAT_KEY_BANS:
+        if _catw in _ctxt and not (_catw == "灶" and "集成灶" in _ctxt) \
+                and _banre.search(str(ks)):
+            return _catw
+    return None
+
+
 def _pool_merge_extra(model, info, log=None):
     """官网/说明书之外的参数并入主池（2026-11-27 用户令「官网说明书欣盛抓到的参数
     卖点全部合并成一份给AI写文案、出参数卡」）：
@@ -6296,6 +6359,15 @@ def _pool_merge_extra(model, info, log=None):
         for k, v in (rows or []):
             ks, vs = str(k).strip(), str(v).strip()
             if ks and vs and _pkey(ks) not in _have:
+                # 品类↔参数键矛盾闸（2026-12-02 CS34B2U1 实锤：燃气灶被联网搜参
+                # 塞进微波炉规格——池空时 _CAT_POLLUTE 无证据可依，拦不住第一口）：
+                # 价格表品类权威先验，键与品类矛盾直接拒收
+                _ban_cat = _cat_key_banned(model, ks, info)
+                if _ban_cat:
+                    if log:
+                        log("品类矛盾参数拒收（%s 不该有「%s」类键）：%s"
+                            % (_ban_cat, str(ks)[:12], str(ks)[:24]))
+                    continue
                 # 跨品类污染闸（2026-11-27 KF70 实锤）：已有参数品类证据强时，
                 # 外品类专属键拒收，不给 AI 半点跑偏素材
                 if _cat_conflict(ks, props):

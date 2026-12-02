@@ -2379,6 +2379,15 @@ def _facts_text(data, model):
     _ml = [str(m).strip() for m in (data.get('manual') or []) if str(m).strip()]
     if _ml:
         lines.append("官方说明书要点(真实资料可转述): " + "；".join(_ml[:16]))
+    # 2026-12-02 用户令「科科都读取到尺寸了怎么东星斑读取不到」：外形尺寸喂进
+    # 真实数据（蓝底链说明书线稿 OCR 的真三围，glm_copy 侧从 set.json cfg 并入
+    # data['dims']），参数干货体照实可写；AI 编的三围照样一票否决（见 _verify）。
+    if data.get('dims'):
+        try:
+            _d3 = [int(round(float(x))) for x in list(data['dims'])[:3]]
+            lines.append("外形尺寸(宽×高×深mm): %d×%d×%d" % (_d3[0], _d3[1], _d3[2]))
+        except Exception:
+            pass
     return "\n".join(lines)
 
 
@@ -2391,6 +2400,21 @@ SIZE_WORD_RE = re.compile(
     r"外形尺寸|产品尺寸|机身尺寸|外机尺寸|内机尺寸|包装尺寸|装箱尺寸|安装尺寸|净重|毛重|重量|"
     r"横式壁挂|竖式安装|壁挂安装|外形.*mm|尺寸.*mm")
 SIZE_NUM_RE = re.compile(r"\d+(?:\.\d+)?\s*[*×xX]\s*\d+(?:\.\d+)?\s*[*×xX]\s*\d+(?:\.\d+)?")
+
+
+def _real_dims_in(line, dims):
+    """真尺寸行判定（2026-12-02 用户令「科科都读取到尺寸了怎么东星斑读取不到」）：
+    行里 ×/*/x 连写的三围数字与真实 dims（蓝底说明书线稿 OCR，set.json cfg）对上
+    才算真尺寸行；AI 编出来的三围数字对不上 = 照旧一票否决。"""
+    try:
+        _d3 = [float(int(round(float(x)))) for x in list(dims or [])[:3]]
+    except Exception:
+        return False
+    m = SIZE_NUM_RE.search(str(line))
+    if not m:
+        return False
+    _ln = [float(x) for x in re.findall(r"\d+(?:\.\d+)?", m.group(0))]
+    return bool(_ln) and len(_ln) >= 2 and all(n in _d3 for n in _ln)
 # 用户令「怎么文案里还会有全新原封」：这个词从词表里整体除名，标题/卖点出现即剔。
 NO_WORDS = ("全新原封", "全新未拆封", "全新未开封")
 # 2026-11-20 用户令「不要有这些什么鬼，全部按参数来写」（实锤「周末采购一周食材，冰箱
@@ -2442,8 +2466,18 @@ def _verify(ai, facts, nums_set, bans=(), grounded=(), model=''):
         pass
     _true_models.discard('')
 
+    def _real_dims_line(line):
+        # 2026-12-02 用户令「科科都读取到尺寸了怎么东星斑读取不到」：行内 ×/*/x
+        # 连写三围数字全部在真实数据里（外形尺寸已进 facts）= 真尺寸行放行；
+        # AI 编的三围数字对不上 fl = 照旧一票否决。
+        m = SIZE_NUM_RE.search(str(line))
+        if not m:
+            return False
+        _ln = [float(x) for x in re.findall(r"\d+(?:\.\d+)?", m.group(0))]
+        return bool(_ln) and len(_ln) >= 2 and all(n in fl for n in _ln)
+
     def ok(line):
-        if _is_size_line(line):
+        if _is_size_line(line) and not _real_dims_line(line):
             return False
         # 2026-11-27 晚 A/B 实锤：ZQD 真数据没有能效，Z1/Qwen 两家标题都编出
         # 「家用一级能效/一级节能标准」——中文声明词（X级/能效/变频/风冷/无霜）
@@ -2524,6 +2558,23 @@ def _fix_titles(titles, brand, model, log=None, tag=''):
 
 
 def glm_copy(model, kind, data, log):
+    # 2026-12-02 CS34B2U1 实锤「科科都读取到尺寸了怎么东星斑读取不到」+「燃气灶写成
+    # 电热水器」：蓝底链说明书线稿 OCR 的 dims 与价格表 brand/cat/title 都落在
+    # set.json cfg——文案链自己没抓到（官网零命中机型）时直接复用，零新增抓取，
+    # AI 不再裸写跑偏、参数干货体拿得到真三围。
+    try:
+        _scfg = _load_setjson_cfg(model) or {}
+    except Exception:
+        _scfg = {}
+    if _scfg:
+        if not str(data.get('cat') or '').strip() and _scfg.get('cat'):
+            data['cat'] = _scfg['cat']
+        if not str(data.get('brand') or '').strip() and _scfg.get('brand'):
+            data['brand'] = _scfg['brand']
+        if not data.get('pname') and _scfg.get('title'):
+            data['pname'] = _scfg['title']
+        if not data.get('dims') and _scfg.get('dims'):
+            data['dims'] = _scfg['dims']
     facts = _facts_text(data, model)
     has_params = bool(data.get('groups'))
     no_params = ("（本次没有抓到参数表，只有型号：文案里绝不允许出现任何具体参数和数字，"
@@ -3413,8 +3464,10 @@ def generate(model, kind='l', force=0, log=None):
     # 卖点 tab、描述里的 ·卖点 块、一键复制全吃这份，口径一致。
     # 2026-11-14 用户令「640*420*390mm 横式壁挂节省空间算什么卖点」：尺寸/外形类
     # 兜底再扫一遍（AI 闸在 _verify，这条兜官网 sellpoints 直通的漏网）。
+    # 2026-12-02 例外（用户令「科科都读取到尺寸了怎么东星斑读取不到」）：三围与
+    # 蓝底链 OCR 真尺寸（data['dims']，set.json cfg）完全对上的行放行。
     _pts0 = _dedupe_vs_blue(pts, _blue_points(model), cap=5)
-    pts = [p for p in _pts0 if not _is_size_line(p)
+    pts = [p for p in _pts0 if (not _is_size_line(p) or _real_dims_in(p, (data or {}).get('dims')))
            and "每抽屉" not in p
            and not any(w in p for w in NO_WORDS) and not any(w in p for w in SCEN_WORDS)]
     # 2026-11-22 无数据型号保底（CWC16-B07BK 实锤「东星斑都没有数据了」）：全网零参数
