@@ -1,1 +1,61 @@
-IyAtKi0gY29kaW5nOiB1dGYtOCAtKi0KIiIi5ZyoIENJIOmHjOi3kSBleGUg55qEIC0tY2hlY2sg6Ieq5qOA77yM5bm25qCh6aqMIEFTQ0lJIOWTqOWFtSBSRVNVTFQ6IFBBU1PjgIIKCuS4uuS7gOS5iOS4jeebtOaOpeWcqCB3b3JrZmxvdyDph4zlhpkgYCYgLlxcTW9kZWxMb29rdXAuZXhlIC0tY2hlY2tg77yaCiAgICBleGUg5pivICoqR1VJIOWtkOezu+e7nyoq77yIc3BlYyDph4wgY29uc29sZT1GYWxzZe+8ie+8jFBvd2VyU2hlbGwgLyBjbWQg6LCD55SoIEdVSSDnqIvluo8KICAgICoq5LiN5Lya562J5b6F5a6D57uT5p2fKirvvIzkvJrnq4vliLvov5Tlm57vvJvntKfmjqXnnYDor7sgZXhlX2NoZWNrLmxvZyDlsLHmmK/jgIzmlofku7bkuI3lrZjlnKjjgI3jgIIKICAgIFB5dGhvbiDnmoQgc3VicHJvY2VzcyDmiY3lj6/pnaDlnLDnrYnov5vnqIvnu5PmnZ/vvIjkuI3nrqHmmK/kuI3mmK8gR1VJIOWtkOezu+e7n++8ieOAggoK55So5rOVOiBweXRob24gLmdpdGh1Yi9zY3JpcHRzL2NoZWNrX2V4ZS5weSBhcHAvZGlzdC9Nb2RlbExvb2t1cC5leGUKIiIiCmltcG9ydCBvcwppbXBvcnQgc3VicHJvY2VzcwppbXBvcnQgc3lzCmltcG9ydCB0aW1lCgoKZGVmIG1haW4oKToKICAgIGV4ZSA9IHN5cy5hcmd2WzFdIGlmIGxlbihzeXMuYXJndikgPiAxIGVsc2Ugb3MucGF0aC5qb2luKCJhcHAiLCAiZGlzdCIsICJNb2RlbExvb2t1cC5leGUiKQogICAgZXhlID0gb3MucGF0aC5hYnNwYXRoKGV4ZSkKICAgIGlmIG5vdCBvcy5wYXRoLmlzZmlsZShleGUpOgogICAgICAgIHJhaXNlIFN5c3RlbUV4aXQoIuaJvuS4jeWIsCBleGXvvJoiICsgZXhlKQoKICAgIGxvZyA9IG9zLnBhdGguam9pbihvcy5wYXRoLmRpcm5hbWUoZXhlKSwgImV4ZV9jaGVjay5sb2ciKQogICAgaWYgb3MucGF0aC5pc2ZpbGUobG9nKToKICAgICAgICBvcy5yZW1vdmUobG9nKQoKICAgIHByaW50KCLov5DooYzoh6rmo4DvvJolcyAtLWNoZWNrIiAlIGV4ZSkKICAgIHRyeToKICAgICAgICBwID0gc3VicHJvY2Vzcy5ydW4oW2V4ZSwgIi0tY2hlY2siXSwgdGltZW91dD02MDApCiAgICAgICAgcHJpbnQoIuiHquajgOi/m+eoi+mAgOWHuueggSA9ICVzIiAlIHAucmV0dXJuY29kZSkKICAgIGV4Y2VwdCBzdWJwcm9jZXNzLlRpbWVvdXRFeHBpcmVkOgogICAgICAgICMgMjAyNi0xMi0wM++8mmV4ZV9jaGVjay5sb2cg546w5Zyo5aKe6YeP6JC955uY4oCU4oCU6LaF5pe25pe25omT5Y2w5bey5YaZ5Yiw55qE5pyA5ZCO5LiA5q2lCiAgICAgICAgdHJ5OgogICAgICAgICAgICB3aXRoIG9wZW4obG9nLCBlbmNvZGluZz0idXRmLTgiLCBlcnJvcnM9InJlcGxhY2UiKSBhcyBmOgogICAgICAgICAgICAgICAgcHJpbnQoIi0tLSBleGVfY2hlY2subG9n77yI5Y2h5q275pe25bey5YaZ5Yiw55qE5L2N572u77yJLS0tIikKICAgICAgICAgICAgICAgIHByaW50KGYucmVhZCgpKQogICAgICAgIGV4Y2VwdCBFeGNlcHRpb24gYXMgX2U6CiAgICAgICAgICAgIHByaW50KCIoZXhlX2NoZWNrLmxvZyDov5jmsqHokL3nm5jvvJolcuKAlOKAlOWNoeWcqOiHquajgOacgOW8gOWktOS5i+WJjSkiICUgKF9lLCkpCiAgICAgICAgcmFpc2UgU3lzdGVtRXhpdCgiZXhlIC0tY2hlY2sg6LeR6LaF6L+HIDEwIOWIhumSn+ayoee7k+adn++8jOWNoeS9j+S6hiIpCgogICAgIyBvbmVmaWxlIOS8muWFiOino+WOi+WGjei3ke+8jOaXpeW/l+iQveWcsOWPr+iDveeVpeaZmuS6jui/m+eoi+mAgOWHuu+8iOato+W4uOS4jeS8mu+8ie+8jOeVmeeCueS9memHjwogICAgZm9yIF8gaW4gcmFuZ2UoNjApOgogICAgICAgIGlmIG9zLnBhdGguaXNmaWxlKGxvZyk6CiAgICAgICAgICAgIGJyZWFrCiAgICAgICAgdGltZS5zbGVlcCgxKQogICAgaWYgbm90IG9zLnBhdGguaXNmaWxlKGxvZyk6CiAgICAgICAgcmFpc2UgU3lzdGVtRXhpdCgiZXhlIC0tY2hlY2sg6LeR5a6M5LqG5Y205rKh55Sf5oiQIGV4ZV9jaGVjay5sb2cg4oCU4oCUIOiHquajgOagueacrOayoeaJp+ihjCIpCgogICAgd2l0aCBvcGVuKGxvZywgZW5jb2Rpbmc9InV0Zi04IiwgZXJyb3JzPSJyZXBsYWNlIikgYXMgZjoKICAgICAgICB0eHQgPSBmLnJlYWQoKQogICAgcHJpbnQoIi0iICogNjQpCiAgICBwcmludCh0eHQpCiAgICBwcmludCgiLSIgKiA2NCkKCiAgICBpZiAiUkVTVUxUOiBQQVNTIiBub3QgaW4gdHh0OgogICAgICAgIHJhaXNlIFN5c3RlbUV4aXQoIuaIkOWTgeiHquajgOayoemAmui/h++8muaXpeW/l+mHjOayoeaciSBSRVNVTFQ6IFBBU1MiKQogICAgcHJpbnQoIuaIkOWTgeiHquajgOmAmui/hyAoUkVTVUxUOiBQQVNTKSIpCgoKaWYgX19uYW1lX18gPT0gIl9fbWFpbl9fIjoKICAgIG1haW4oKQo=
+# -*- coding: utf-8 -*-
+"""在 CI 里跑 exe 的 --check 自检，并校验 ASCII 哨兵 RESULT: PASS。
+
+为什么不直接在 workflow 里写 `& .\\ModelLookup.exe --check`：
+    exe 是 **GUI 子系统**（spec 里 console=False），PowerShell / cmd 调用 GUI 程序
+    **不会等待它结束**，会立刻返回；紧接着读 exe_check.log 就是「文件不存在」。
+    Python 的 subprocess 才可靠地等进程结束（不管是不是 GUI 子系统）。
+
+用法: python .github/scripts/check_exe.py app/dist/ModelLookup.exe
+"""
+import os
+import subprocess
+import sys
+import time
+
+
+def main():
+    exe = sys.argv[1] if len(sys.argv) > 1 else os.path.join("app", "dist", "ModelLookup.exe")
+    exe = os.path.abspath(exe)
+    if not os.path.isfile(exe):
+        raise SystemExit("找不到 exe：" + exe)
+
+    log = os.path.join(os.path.dirname(exe), "exe_check.log")
+    if os.path.isfile(log):
+        os.remove(log)
+
+    print("运行自检：%s --check" % exe)
+    try:
+        p = subprocess.run([exe, "--check"], timeout=600)
+        print("自检进程退出码 = %s" % p.returncode)
+    except subprocess.TimeoutExpired:
+        # 2026-12-03：exe_check.log 现在增量落盘——超时时打印已写到的最后一步
+        try:
+            with open(log, encoding="utf-8", errors="replace") as f:
+                print("--- exe_check.log（卡死时已写到的位置）---")
+                print(f.read())
+        except Exception as _e:
+            print("(exe_check.log 还没落盘：%r——卡在自检最开头之前)" % (_e,))
+        raise SystemExit("exe --check 跑超过 10 分钟没结束，卡住了")
+
+    # onefile 会先解压再跑，日志落地可能略晚于进程退出（正常不会），留点余量
+    for _ in range(60):
+        if os.path.isfile(log):
+            break
+        time.sleep(1)
+    if not os.path.isfile(log):
+        raise SystemExit("exe --check 跑完了却没生成 exe_check.log —— 自检根本没执行")
+
+    with open(log, encoding="utf-8", errors="replace") as f:
+        txt = f.read()
+    print("-" * 64)
+    print(txt)
+    print("-" * 64)
+
+    if "RESULT: PASS" not in txt:
+        raise SystemExit("成品自检没通过：日志里没有 RESULT: PASS")
+    print("成品自检通过 (RESULT: PASS)")
+
+
+if __name__ == "__main__":
+    main()
