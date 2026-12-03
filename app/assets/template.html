@@ -8926,17 +8926,18 @@ listEl.addEventListener('click', function(e){
   }
   var mn = e.target.closest('[data-manual]');
   if (mn){
-    /* 说明书入口（2026-12-02 用户令）：海尔官方电子说明书直链——后端两步官方接口
-       （型号→物料码→说明书 H5）拿直链，系统浏览器打开；接口没这台就退通用页手输 */
+    /* 说明书入口（2026-12-02 用户令；2026-12-03 用户令「不要浏览器，软件里直接开」）：
+       后端两步官方接口（型号→物料码→说明书 H5）拿直链后**软件内开窗**（标题带
+       销售型号——H5 页里显示的是海尔内部物料码，如 CWC10-B29BKU1→FA08JM001，
+       不是错型号）；软件内开窗失败后端自动退系统浏览器。零爬虫，官方接口直查。 */
     var _mnm = mn.getAttribute('data-manual');
     toastMsg('正在找 ' + _mnm + ' 的电子说明书…');
     fetch('/api/manual?model=' + encodeURIComponent(_mnm))
       .then(function(r){ return r.json(); })
       .then(function(j){
-        var u = String((j && j.url) || '');
-        if (!u){ toastMsg('没找到这台的电子说明书'); return; }
-        toastMsg(j.direct ? '打开电子说明书…' : '没查到直链，打开通用页（输型号即可）…');
-        fetch('/api/openweb?u=' + encodeURIComponent(u));
+        if (j && j.inapp) toastMsg('说明书已在软件内打开（窗口标题带型号）');
+        else if (j && j.direct) toastMsg('软件内开不了，已用浏览器打开说明书');
+        else toastMsg('没查到这台直链，打开通用页（输型号即可）…');
         mn.disabled = false;
       })
       .catch(function(){ toastMsg('查电子说明书失败，稍后再点'); mn.disabled = false; });

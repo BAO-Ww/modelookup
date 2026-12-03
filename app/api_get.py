@@ -350,8 +350,29 @@ class ApiGetMixin:
                     link = str(_r2.get("resultMsg") or "").strip()
                     if link and not link.lower().startswith("http"):
                         link = ""
-                self._send(200, json.dumps({"ok": bool(link), "url": link or fallback,
-                                            "direct": bool(link)},
+                # 2026-12-03 用户令「不要在浏览器打开，直接在软件打开说明书」：
+                # 软件内开一个说明书窗（pywebview 运行中建窗，server 线程直调，
+                # 失败自动退系统浏览器不挡用）。标题带销售型号——H5 页面里显示的
+                # 是海尔内部物料码（如 CWC10-B29BKU1→FA08JM001，抽屉式洗碗机走
+                # washerh5 域），看着像「错型号」其实是本机物料码，窗口标题钉死
+                # 销售型号治误判。
+                _tgt = link or fallback
+                _inapp = False
+                try:
+                    import webview
+                    webview.create_window("说明书 · " + model, _tgt,
+                                          width=1100, height=860)
+                    _inapp = True
+                except Exception:
+                    _inapp = False
+                if not _inapp:
+                    try:
+                        from paths import open_url
+                        open_url(_tgt)
+                    except Exception:
+                        pass
+                self._send(200, json.dumps({"ok": True, "url": _tgt,
+                                            "direct": bool(link), "inapp": _inapp},
                                            ensure_ascii=False))
             except Exception as e:
                 # 网络抖动/接口变更：给通用页，前端照样能打开让用户手输
