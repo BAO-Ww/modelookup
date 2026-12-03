@@ -19,6 +19,7 @@ from paths import wp
 from payload import api_data_bytes, get_payload, img_bytes
 from state import _tick, read_state, set_state
 from updater import _suball_bg, _updateall_bg
+from net import urlopen_ssl   # 2026-12-03 说明书接口：Mac 打包环境无根证书，走 SSL 兜底
 
 
 class ApiGetMixin:
@@ -318,7 +319,11 @@ class ApiGetMixin:
                         _B + op, data=urllib.parse.urlencode(data).encode("utf-8"),
                         headers={"Content-Type": "application/x-www-form-urlencoded",
                                  "User-Agent": "Mozilla/5.0"})
-                    return json.loads(urllib.request.urlopen(_req, timeout=15).read().decode("utf-8"))
+                    # 2026-12-03 实锤：Mac 打包环境缺根证书，裸 urlopen 必报
+                    # CERTIFICATE_VERIFY_FAILED（软件内实测 CWC10-B29BKU1）——说明书
+                    # 两步接口永远失败退通用页，这就是「说明书没有」的真根因。
+                    # 换 urlopen_ssl（同 app 全部 HTTPS 的兜底：默认上下文→SSL 错→不校验重试）。
+                    return json.loads(urlopen_ssl(_req, timeout=15).read().decode("utf-8"))
 
                 link = ""
                 _r1 = _post("getProductBrandNameByProductCode", {"productCode": model})
