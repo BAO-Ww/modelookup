@@ -365,8 +365,53 @@ class ApiGetMixin:
                 _inapp = False
                 try:
                     import webview
-                    webview.create_window("说明书 · " + model, _tgt,
-                                          width=1100, height=860)
+                    import threading as _th
+                    # 2026-12-03 用户令「每次自适应每个型号的说明书大小」：说明书 H5
+                    # 是手机版式（内容一列居中），固定 1100 宽两边全是空白。开窗后
+                    # 后台量内容的实际 scrollWidth/Height，稳定了就把窗口收放到
+                    # 刚好包住内容（不同型号说明书宽窄高矮各不同，每台量每台准）。
+                    _win = webview.create_window("说明书 · " + model, _tgt,
+                                                 width=560, height=860, hidden=True)
+
+                    def _fit(_w):
+                        def _job():
+                            last = None
+                            for _ in range(16):        # SPA 异步渲染，宽稳定才定窗
+                                try:
+                                    _wv = _w.evaluate_js(
+                                        "(function(){var b=document.body,d=document.documentElement;"
+                                        "return Math.max(b.scrollWidth||0,d.scrollWidth||0);})()")
+                                    _hv = _w.evaluate_js(
+                                        "(function(){var b=document.body,d=document.documentElement;"
+                                        "return Math.max(b.scrollHeight||0,d.scrollHeight||0);})()")
+                                    if _wv:
+                                        last = (int(_wv), int(_hv))
+                                except Exception:
+                                    pass
+                                time.sleep(0.5)
+                            if last:
+                                _fw = max(390, min(last[0] + 28, 1280))
+                                _fh = max(520, min(last[1] + 60, 940))
+                                try:
+                                    _w.resize(_fw, _fh)
+                                except Exception:
+                                    pass
+                        _th.Thread(target=_job, daemon=True).start()
+
+                    def _on_loaded():
+                        try:
+                            _fit(_win)
+                            _win.show()
+                        except Exception:
+                            try:
+                                _win.show()
+                            except Exception:
+                                pass
+
+                    try:
+                        _win.events.loaded += _on_loaded
+                    except Exception:
+                        _on_loaded()
                     _inapp = True
                 except Exception:
                     _inapp = False
