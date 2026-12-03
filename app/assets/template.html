@@ -1860,8 +1860,41 @@ function costOptions(it){
   // 清理价排前面当默认（卖家多半是按清理价拿的货）。
   // 出库奖励（2026-10-08 二次改版）：**只由点击「出库奖励格」决定** —— 用户拍板
   // 「点了才算，没点不算」，选滞销/样机清理价口径不再自动把奖励算进去。
-  if (pok('p_lpz') && ((isNum(it.lpz) && it.lpz > 0) || it.lpz === '送')) o.push({ v: isNum(it.lpz) ? it.lpz : 0, l: '滞销清理价' + (it.lpz === '送' ? '（送）' : '') });
-  if (pok('p_spz') && ((isNum(it.spz) && it.spz > 0) || it.spz === '送')) o.push({ v: isNum(it.spz) ? it.spz : 0, l: '样机清理价' + (it.spz === '送' ? '（送）' : '') });
+  /* 2026-12-03 用户实锤「我隆阳滞销价格怎么没有呢」（CWC10-B29BKU1：卡片上有
+     滞销清理价·隆阳 ¥3,999 格，成本口径列表里只有主价 ¥9,000 一个滞销清理价）——
+     多货源时每个货盘一个成本口径（跟下面价格含税的多货源展开同款）；
+     皓群货盘跟卡片格同闸：要有皓群组织库存才列。主价仍按 lsrcs/ssrcs 末条不变。 */
+  var _lpzOk = function(_p){ return (isNum(_p) && _p > 0) || _p === '送'; };
+  var _hqOrg = '广州皓群电器有限公司';
+  var _hqHas = function(_hp, _live){
+    _hp = String(_hp || '');
+    if (_hp.indexOf('皓群') < 0 || !_live) return true;
+    var _ws = _live.whs || [];
+    for (var _wi = 0; _wi < _ws.length; _wi++){
+      var _e = _ws[_wi];
+      if (!_e || !(+_e.n > 0)) continue;
+      if (_e.o) { if (String(_e.o).indexOf(_hqOrg) >= 0) return true; }
+      else if (_e.w && String(_e.w).indexOf('皓群') >= 0) return true;
+    }
+    return false;
+  };
+  var _live0 = (typeof stockOf === 'function') ? stockOf(it.mo, nameOf(it), it.code) : null;
+  if (it.lsrcs && it.lsrcs.length > 1){
+    it.lsrcs.forEach(function(_s){
+      if (!pok('p_lpz') || !_lpzOk(_s.p) || !_hqHas(_s.hp, _live0)) return;
+      o.push({ v: isNum(_s.p) ? _s.p : 0, l: '滞销清理价·' + (_s.hp || '隆阳') + (_s.p === '送' ? '（送）' : '') });
+    });
+  } else if (pok('p_lpz') && _lpzOk(it.lpz)) {
+    o.push({ v: isNum(it.lpz) ? it.lpz : 0, l: '滞销清理价' + (it.lpz === '送' ? '（送）' : '') });
+  }
+  if (it.ssrcs && it.ssrcs.length > 1){
+    it.ssrcs.forEach(function(_s){
+      if (!pok('p_spz') || !_lpzOk(_s.p) || !_hqHas(_s.hp, _live0)) return;
+      o.push({ v: isNum(_s.p) ? _s.p : 0, l: '样机清理价·' + (_s.hp || '隆阳') + (_s.p === '送' ? '（送）' : '') });
+    });
+  } else if (pok('p_spz') && _lpzOk(it.spz)) {
+    o.push({ v: isNum(it.spz) ? it.spz : 0, l: '样机清理价' + (it.spz === '送' ? '（送）' : '') });
+  }
   /* 2026-10-10 用户拍板：价格表（LYDF）只读「价格含税」；滞销价格/样机价格
      两项删掉——滞销/样机一律只认公布版清理价（上面 lpz/spz）。0 元不算价 */
   /* 多货源合并卡：每个货源的含税价各一个成本口径 */
