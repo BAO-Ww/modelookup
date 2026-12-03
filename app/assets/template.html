@@ -4686,7 +4686,7 @@ function isBlankCard(it){
      样机仓 → 只配样机价卖；次品仓 → 不可售；其余仓（正品仓/特价·待送/机壳·虚拟…）
      都按新机口径（同 pubLeftOf 非样机非次品约定）。没有 wt 明细时全仓可用量按新机。 */
   var live = stockOf(it.mo, nameOf(it), it.code);
-  var zQty = 0, sQty = 0;
+  var zQty = 0, sQty = 0, tQty = 0;
   if (live){
     if (live.wt && Object.keys(live.wt).length){
       for (var _wk in live.wt){
@@ -4694,6 +4694,7 @@ function isBlankCard(it){
         if (_wv <= 0) continue;
         if (_wk === '样机仓') sQty += _wv;
         else if (_wk === '次品仓') continue;
+        else if (_wk === '特价仓' || _wk === '机壳仓') tQty += _wv;
         else zQty += _wv;
       }
     } else if (isNum(live.a) && live.a > 0){
@@ -4701,6 +4702,11 @@ function isBlankCard(it){
     }
   }
   if (zQty > 0 && (pt || lz)) return false;   // 新机有货有价（含税或滞销，或双价都有）
+  /* 2026-12-03 用户令「有货有价才显示，没价格的要搜索才显示」：特价/机壳仓的货
+     是清理机，只有含税参考价没有滞销清理价 = 没价格（BCD-309WMCO 实锤：特价仓 3
+     + 样机仓 2、lpz/spz 全空，光凭含税参考价就上浏览列表还带「清理数量 5」）——
+     浏览不显示，搜索照常能搜到 */
+  if (tQty > 0 && lz) return false;           // 特价/机壳有货有清理价
   if (sQty > 0 && sj) return false;           // 样机有货有样机价
   return true;                                // 其余（样机货没样机价 / 无货有价 / 三无）浏览全藏，搜索照常
 }
