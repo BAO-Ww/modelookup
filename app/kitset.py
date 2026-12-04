@@ -2222,7 +2222,7 @@ def _glm_params(model, log=None):
                 _sc = json.load(io.open(_sp, encoding="utf-8")).get("cfg") or {}
         except Exception:
             _sc = {}
-        _kt = detect_type(_sc.get("title"), _sc.get("line1"), _sc.get("line2"),
+        _kt = known_type(model) or detect_type(_sc.get("title"), _sc.get("line1"), _sc.get("line2"),
                           _sc.get("cat"))
         if _kt:
             out = [(k, v) for k, v in out
@@ -2933,6 +2933,29 @@ def type_conflict_words(text, keep):
     """text 里出现的、除 keep 以外的家电类型词——互斥 ban / 脏参数过滤用。"""
     _t = str(text or "")
     return [w for w in _APPLIANCE_TYPES if w != keep and w in _t]
+
+
+# 型号级品类修正表（2026-12-04）：抓取源（云端图库/官网页面）把型号品类标错时，
+# 人工核实事实压过自动抓取——CS34B2U1 云端源头标「燃气灶」实锤（说明书封面 =
+# 嵌入式双头电磁灶，总功率 3400W/右灶 2600W/面板 760×450/开孔 700×400 全吻合）。
+# 不修这个，软件内点「重新生成」就会回退燃气灶口径，三列文案跟着崩。
+_KNOWN_TYPES = {
+    "CS34B2U1": "嵌入式双头电磁灶",
+}
+
+
+def known_type(model):
+    """型号级人工核实品类：命中返回修正值，没命中返回 ''。"""
+    m = str(model or "").strip().upper()
+    if not m:
+        return ""
+    v = _KNOWN_TYPES.get(m)
+    if not v:
+        try:
+            v = _KNOWN_TYPES.get(norm_model(m) or "")
+        except Exception:
+            v = None
+    return str(v or "")
 
 def _ensure_dims_legacy(info, mdir, img_urls=None, log=None):
 
@@ -5877,7 +5900,9 @@ def _build_cfg(info, prod_size_ok=True, mdir=None, ai_dims=None, log=None):
     # （电磁灶/燃气灶/洗碗机…）——认出来就把「厨电」大类升级成具体类型，
     # line1/品类词/文案链全跟着换真类型，AI 不再自己瞎猜。
     _man_txt = "；".join(str(x) for x in (info.get("manual") or []) if str(x).strip())
-    _type = detect_type(info.get("title"), info.get("pname"), _man_txt,
+    # 型号级人工核实品类优先（2026-12-04）：抓取源标错品类时不再靠 detect 猜——
+    # CS34B2U1 云端源头标「燃气灶」实锤，known_type 命中直接压过一切自动探测
+    _type = known_type(model) or detect_type(info.get("title"), info.get("pname"), _man_txt,
                         "；".join("%s:%s" % (k, v) for k, v in (info.get("props") or [])))
     if _type and cat in ("", "厨电", "电器", "家电"):
         cat = _type

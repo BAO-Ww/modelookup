@@ -1208,7 +1208,11 @@ def _book_fetch(model, log):
     # 图走相对路径 images/haier/<物料码>/*.jpg、懒加载 data-src。原四种形态全吃不到它
     # （走到 SUMEBookMap 检查报「不是 SUMEBookMap 形态」跳过 → 说明书目录全空）。
     # 收法：导航章节当节点名，img 按位置归属最近 section；title 做防串机（必须含型号）。
-    if "/edocs/" in url or "file.c.haier.net" in (pr.netloc or ""):
+    # 2026-12-04 BCD-536WGHSSEDSD 实锤：条件里的 pr 从未定义——URL 含 /edocs/ 时
+    # 短路求值不评估第二支不炸，同域名但 URL 不含 /edocs/ 的型号（obs-cpzx 新链
+    # 全走 file.c.haier.net）直接 UnboundLocalError，说明书全量抓取整层报废。
+    _pr_u = urllib.parse.urlparse(url)
+    if "/edocs/" in url or "file.c.haier.net" in (_pr_u.netloc or ""):
         _polite_wait(url)
         try:
             req = urllib.request.Request(url, headers=hdrs)
@@ -2637,9 +2641,9 @@ def glm_copy(model, kind, data, log):
     #   以及「洗涤/烘干」特征键挂到非洗洗碗品类上。
     try:
         import kitset as _kdt0
-        _type0 = _kdt0.detect_type(
+        _type0 = (_kdt0.known_type(model) or _kdt0.detect_type(
             data.get('pname'), _scfg.get('title'), _scfg.get('line1'), _scfg.get('line2'),
-            "；".join(str(x) for x in (data.get('manual') or [])))
+            "；".join(str(x) for x in (data.get('manual') or []))))
         _conf0 = (_kdt0.type_conflict_words(
             str(data.get('cat') or '') + str(data.get('pname') or ''), _type0)
             if _type0 else ())
@@ -2697,12 +2701,12 @@ def glm_copy(model, kind, data, log):
     _type_full = ""
     try:
         import kitset as _kdt
-        _type_full = _kdt.detect_type(
+        _type_full = (_kdt.known_type(model) or _kdt.detect_type(
             data.get('pname'), _scfg.get('title'), _scfg.get('line1'), _scfg.get('line2'),
             "；".join(str(x) for x in (data.get('manual') or [])),
             "；".join("%s:%s" % (a, b) for _g, _kv in (data.get('groups') or [])
                       if isinstance(_kv, (list, tuple))
-                      for a, b in _kv if isinstance(a, str) and isinstance(b, str)))
+                      for a, b in _kv if isinstance(a, str) and isinstance(b, str))))
     except Exception:
         _type_full = ""
     if '冰箱' in (str(data.get('cat') or '') + str(data.get('pname') or '')):
@@ -2771,6 +2775,43 @@ def glm_copy(model, kind, data, log):
                 _tok = _tok.strip()
                 if len(_tok) >= 3 and not NUM_RE.fullmatch(_tok):
                     grounded.add(_tok)
+    # 2026-12-04 用户令「AI 自己写不行，他不能自己联网搜索吗」：参数池稀薄时写手
+    # 生成前先联网搜一轮该型号公开资料（glm-4.5-flash web_search 免费）。收料口径
+    # 极严防串机：句长 8-60、不带互斥类型词、必须锚在已有真数据上（含 facts 已有
+    # 数字或 ≥3 字真参数词）——素材只提供安装/使用/场景的角度和表述，数字仍必须
+    # 来自【真实数据】（数字闸兜底：引用了 facts 没有的数字照剔）。
+    _webmat = []
+    try:
+        _nrows = sum(len(_kv) for _g, _kv in (data.get('groups') or [])
+                     if isinstance(_kv, (list, tuple)))
+        if _nrows < 20:          # 参数池普遍 10-20 条：绝大多数型号都补一轮联网素材
+            _wt = _chat_web(
+                "搜索家电型号「%s %s」的产品资料：参数、功能特点、安装使用要求、"
+                "适合的使用场景。只输出与该型号直接相关的事实性短句，最多 8 行，"
+                "每行一条，搜不到的不要编造。" % (str(data.get('brand') or '').strip(), model))
+            if _wt:
+                import kitset as _kw
+                _conf_w = _kw.type_conflict_words(_type_full, _type_full) if _type_full else ()
+                _fl0 = set(_fact_floats(facts))
+                _gw = [g for g in grounded if len(g) >= 3]
+                for _ln in _wt.splitlines():
+                    _ln = _ln.strip().lstrip('-•·、 ')
+                    _ln = re.sub(r'^\d+[.、)]\s*', '', _ln)
+                    if len(_ln) < 8 or len(_ln) > 60:
+                        continue
+                    if any(w in _ln for w in _conf_w):
+                        continue
+                    _lnums = [float(x) for x in re.findall(r"\d+(?:\.\d+)?", _ln)]
+                    if _lnums and not all(n in _fl0 for n in _lnums):
+                        continue          # 带 facts 没有的数字 → 别家参数风险，整句不要
+                    if not (_lnums or any(g in _ln for g in _gw)):
+                        continue          # 锚不到真数据 → 空话素材不要
+                    _webmat.append(_ln)
+                _webmat = list(dict.fromkeys(_webmat))[:6]
+                if _webmat and log:
+                    log("联网素材：%d 条锚定真数据的公开资料进入写作素材" % len(_webmat))
+    except Exception:
+        _webmat = []
     # 2026-10-13 用户反馈「小红书/闲鱼拉胯」整改：质量闸（剔空洞口号/一句话配文）
     # + 质量不够自动重试一次（两次取分高那次），AI 解析失败也不再炸整单
     best, best_score = None, -1
@@ -2788,6 +2829,11 @@ def glm_copy(model, kind, data, log):
                                   cat_block=cat_block)
             if _ban_block:
                 _ptxt += _ban_block
+            if _webmat:
+                _ptxt += ("\n\n【联网公开资料（写作素材）】以下是刚联网搜到的该型号公开资料，"
+                          "供你取安装/使用/场景角度的表述灵感，让卖点跟另一列写出完全不同的"
+                          "视角；但每个数字仍然必须来自【真实数据】，资料与真实数据冲突的"
+                          "内容一律不用：\n" + "\n".join("- " + w for w in _webmat))
             if kind == 'x':
                 _ptxt += STYLE3_X
             # 2026-11-27 用户拍板：文案模型切硅基 Qwen3-8B（A/B 实锤比 GLM-Z1-9B 强）
