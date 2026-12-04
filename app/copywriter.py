@@ -3584,8 +3584,11 @@ def generate(model, kind='l', force=0, log=None):
         _ok_x = len(_xpts) >= 3
         if _ok_x and _lp:
             _brand_x = str(data.get('brand') or '').strip()
+            # 2026-12-04 CS34B2U1 实锤：any() 包了裸 bool 必 TypeError——l 缓存一存在
+            # 文案三整列炸（后台线程吞异常，界面只见空白列）。_is_dup_line 本身就是
+            # 「p 与 l 列任一行换皮撞车」的判定，直接当布尔用。
             _dupn = sum(1 for p in _xpts
-                        if any(_is_dup_line(p, _lp, model, _brand_x)))
+                        if _is_dup_line(p, _lp, model, _brand_x))
         if _ok_x and _lp and _dupn > len(_xpts) // 2:
             _ok_x = False
             if log:
