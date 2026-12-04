@@ -35,10 +35,33 @@ if os.name == "nt":
     F_BOLD = r"C:\Windows\Fonts\msyhbd.ttc"
 else:
     # macOS（2026-10-25 实锤：硬编码 C:\Windows\Fonts 在 Mac 上第一行就炸）
-    # 苹方 PingFang.ttc 的 weight index 各版本系统不一致，用 STHeiti 双文件最稳：
-    F_LIGHT = "/System/Library/Fonts/STHeiti Light.ttc"
-    F_REG = "/System/Library/Fonts/STHeiti Medium.ttc"
-    F_BOLD = "/System/Library/Fonts/STHeiti Medium.ttc"
+    # 2026-12-04 用户铁律「所有用到的字体都用微软雅黑」：所有出图（蓝底/聚光/参数/
+    # 卖点/尺寸/说明书贴图）统一微软雅黑——assets 内置 msyh.ttc（随包分发），
+    # 本机字体目录兜底，最后才退 STHeiti（雅黑实在不在场也不至于崩）。
+    def _msyh_font(*names):
+        _cands = []
+        for _n in names:
+            try:
+                _cands.append(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                           "assets", "fonts", _n))
+            except Exception:
+                pass
+            try:
+                _cands.append(paths.rp(os.path.join("fonts", _n)))     # 打包版 _MEIPASS/assets/fonts
+            except Exception:
+                pass
+            _cands.append(os.path.join(os.path.expanduser("~"), "Library", "Fonts", _n))
+            _cands.append(os.path.join("/Library", "Fonts", _n))
+        for _c in _cands:
+            try:
+                if _c and os.path.isfile(_c):
+                    return _c
+            except Exception:
+                pass
+        return None
+    F_REG = _msyh_font("msyh.ttc") or "/System/Library/Fonts/STHeiti Medium.ttc"
+    F_BOLD = _msyh_font("msyhbd.ttc") or F_REG
+    F_LIGHT = _msyh_font("msyhl.ttc") or F_REG
 BLUE = (46, 107, 230)
 PURPLE = (124, 58, 237)   # 白字·紫底白字（2026-11-03 配文入口复制蓝底，不动本家蓝底）
 INK = (28, 30, 34)
@@ -815,17 +838,18 @@ def _render_img2(cfg, prod, out, safe=False):
 
 
 def _serif(sz, bold=True):
-    """V8 卖点图衬线数字/英文（Times）；找不到就退回黑体（Mac 兼容）。"""
-    name = "timesbd.ttf" if bold else "times.ttf"
-    for d in (os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts"),
-              "/System/Library/Fonts/Supplemental", "/Library/Fonts"):
-        p = os.path.join(d, name)
-        if os.path.isfile(p):
-            return ImageFont.truetype(p, sz)
+    """V8 卖点图数字/英文（2026-12-04 用户铁律「所有用到的字体都用微软雅黑」）：
+    不再用 Times 衬线，一律微软雅黑（粗体用 msyhbd，缺文件退 F_REG）。"""
     try:
-        return ImageFont.truetype("/System/Library/Fonts/Supplemental/Times New Roman%s.ttf" % (" Bold" if bold else ""), sz)
+        return ImageFont.truetype(F_BOLD if bold else F_REG, sz)
     except Exception:
-        return _font(F_BOLD if bold else F_REG, sz)
+        name = "timesbd.ttf" if bold else "times.ttf"
+        for d in (os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts"),
+                  "/System/Library/Fonts/Supplemental", "/Library/Fonts"):
+            p = os.path.join(d, name)
+            if os.path.isfile(p):
+                return ImageFont.truetype(p, sz)
+        return _font(F_REG, sz)
 
 
 def _v8_points(points, params_rows, n=6):
@@ -1115,8 +1139,16 @@ def _render_img4(cfg, out, prod=None, safe=False):
         dims = cfg.get("dims") or ([int(n) for n in nums[:3]] if len(nums) >= 3 else None)
         d.text((540, 918), "%s  %s" % (cfg.get("brand", ""), cfg.get("model", "")),
                font=_font(F_BOLD, _b4), fill=INK, anchor="mm")
+        # 2026-12-04 用户铁律：宽高深行永远在场——全有印数字，缺位印「以实物为准」
+        _dp = cfg.get("dims_partial")
         if dims and all(dims):
             d.text((540, 972), "宽 %d mm · 高 %d mm · 深 %d mm" % tuple(dims),
+                   font=_font(F_REG, _d4), fill=GRAY, anchor="mm")
+        elif _dp and any(_dp):
+            _parts = []
+            for _lbl, _vv in (("宽", _dp[0]), ("高", _dp[1]), ("深", _dp[2])):
+                _parts.append("%s %d mm" % (_lbl, _vv) if _vv else "%s 以实物为准" % _lbl)
+            d.text((540, 972), " · ".join(_parts),
                    font=_font(F_REG, _d4), fill=GRAY, anchor="mm")
         # 图注字母对号行（a1=…b1=…d1=… 胶囊）已删——2026-11-28 用户令
         # 「尺寸图上没有 a1b1d1 的就不要有这个」：卡底宽高深行足矣。
@@ -1192,8 +1224,17 @@ def _render_img4(cfg, out, prod=None, safe=False):
             C.paste(sk, (int(540 - tw4 / 2), 180 + max(0, int((640 - th4) / 2))), sk)
         d.text((540, 918), "%s  %s" % (cfg.get("brand", ""), cfg.get("model", "")),
                font=_font(F_BOLD, _b4), fill=INK, anchor="mm")
-        d.text((540, 972), "外形尺寸以实物为准 · 可咨询客服获取详细规格",
-               font=_font(F_REG, _d4), fill=GRAY, anchor="mm")
+        _dp2 = cfg.get("dims_partial")
+        if _dp2 and any(_dp2):
+            # 2026-12-04 铁律：部分三围也照印，缺位「以实物为准」
+            _parts2 = []
+            for _lbl, _vv in (("宽", _dp2[0]), ("高", _dp2[1]), ("深", _dp2[2])):
+                _parts2.append("%s %d mm" % (_lbl, _vv) if _vv else "%s 以实物为准" % _lbl)
+            d.text((540, 972), " · ".join(_parts2),
+                   font=_font(F_REG, _d4), fill=GRAY, anchor="mm")
+        else:
+            d.text((540, 972), "外形尺寸以实物为准 · 可咨询客服获取详细规格",
+                   font=_font(F_REG, _d4), fill=GRAY, anchor="mm")
     # 手绘/无尺寸两种兜底分支同样挂红胶囊（版式一致，2026-11-14）
     pei_core.hint_pill(C, pei_core.HINT_TEXT["blue"])
     wm_paper.stamp_save(C, out, 95)
@@ -1359,6 +1400,15 @@ def _wv_img4(cfg, prod, out, tone, ting=False):
     dims = cfg.get("dims") or ([int(n) for n in nums[:3]] if len(nums) >= 3 else None)
     if dims and all(dims):   # 铁律：宽高深胶囊每个型号都印（2026-11-25 用户二次令）
         labels = ["宽 %d mm" % dims[0], "高 %d mm" % dims[1], "深 %d mm" % dims[2]]
+    else:
+        # 2026-12-04 用户铁律：部分三围也照印（CS34B2U1：只有 760×450，高以实物为准）
+        _dp4 = cfg.get("dims_partial")
+        if _dp4 and any(_dp4):
+            labels = ["%s %d mm" % (lb, v) if v else "%s 以实物为准" % lb
+                      for lb, v in (("宽", _dp4[0]), ("高", _dp4[1]), ("深", _dp4[2]))]
+        else:
+            labels = None
+    if labels:
         fp = _font(F_BOLD, 30)
         ws = [_tw(d, s, fp) + 80 for s in labels]
         total = sum(ws) + 2 * 24
@@ -1490,16 +1540,27 @@ def _wp_img4(cfg, prod, out, tone, ting=False):
             sk = sk.resize((max(1, int(sk.width * sc4)), max(1, int(sk.height * sc4))), Image.LANCZOS)
             C.paste(sk, (int(540 - sk.size[0] / 2), 180 + max(0, int((520 - sk.size[1]) / 2))), sk)
     dims = cfg.get("dims") or ([int(n) for n in nums[:3]] if len(nums) >= 3 else None)
+    # 2026-12-04 用户铁律「每个型号的尺寸图都要有宽高深」：三格永远渲染，
+    # 缺位格印「以实物为准」（CS34B2U1 实锤：官方只有 760×450，高没发布）
+    _dp3 = cfg.get("dims_partial")
+    if not (dims and all(dims)) and _dp3 and any(_dp3):
+        dims = ["%d" % v if v else "以实物为准" for v in _dp3]
     if dims and all(dims):
-        cards = [("宽", "%d" % dims[0]), ("高", "%d" % dims[1]), ("深", "%d" % dims[2])]
+        cards = [("宽", "%d" % dims[0] if not isinstance(dims[0], str) else dims[0]),
+                 ("高", "%d" % dims[1] if not isinstance(dims[1], str) else dims[1]),
+                 ("深", "%d" % dims[2] if not isinstance(dims[2], str) else dims[2])]
         x0, cw2, gx = 75, 290, 25
         for i, (lb, vv) in enumerate(cards):
+            _is_num = vv != "以实物为准"
             x = x0 + i * (cw2 + gx)
             d.rounded_rectangle([x, 736, x + cw2, 736 + 170], radius=18, fill=A["tint2"])
             d.rounded_rectangle([x, 736, x + cw2, 736 + 8], radius=4, fill=A["ac"])
             d.text((x + cw2 / 2, 736 + 52), lb, font=_font(F_LIGHT, 26), fill=(130, 138, 150), anchor="mm")
-            d.text((x + cw2 / 2, 736 + 118), vv, font=_font(F_BOLD, 54), fill=A["deep"], anchor="mm")
-        d.text((x0 + 3 * cw2 + 2 * gx - 14, 736 + 154), "mm", font=_font(F_REG, 20), fill=(170, 177, 188), anchor="rm")
+            d.text((x + cw2 / 2, 736 + 118), vv,
+                   font=_font(F_BOLD, 54) if _is_num else _font(F_REG, 30),
+                   fill=A["deep"] if _is_num else (150, 156, 168), anchor="mm")
+        d.text((x0 + 3 * cw2 + 2 * gx - 14, 736 + 154), "mm" if any(v != "以实物为准" for _, v in cards) else "",
+               font=_font(F_REG, 20), fill=(170, 177, 188), anchor="rm")
         d.text((540, 962), "%s  %s" % (cfg.get("brand", ""), cfg.get("model", "")),
                font=_font(F_BOLD, 28), fill=INK, anchor="mm")
     else:
@@ -2150,6 +2211,27 @@ def _glm_params(model, log=None):
         _pairs_from_text(txt, out)
     except Exception:
         out = []
+    # 2026-12-04 品类整改：搜「CS34B2U1」会把别家产品的参数混进来（34L/额定功率
+    # 700W/热水器键 实锤）——按蓝底口径认出的具体品类做互斥过滤，键值带其它
+    # 家电类型词的整行丢弃；认不出具体品类时退旧的品类矛盾键闸。
+    try:
+        _sc = {}
+        try:
+            _sp = os.path.join(model_dir(model), "set.json")
+            if os.path.isfile(_sp):
+                _sc = json.load(io.open(_sp, encoding="utf-8")).get("cfg") or {}
+        except Exception:
+            _sc = {}
+        _kt = detect_type(_sc.get("title"), _sc.get("line1"), _sc.get("line2"),
+                          _sc.get("cat"))
+        if _kt:
+            out = [(k, v) for k, v in out
+                   if not any(w in (str(k) + str(v))
+                              for w in type_conflict_words(str(k) + str(v), _kt))]
+        else:
+            out = [(k, v) for k, v in out if not _cat_key_banned(model, str(k), None)]
+    except Exception:
+        pass
     _glm_params._last_ok = bool(out)
     if log and out:
         log("联网搜参（glm-4.5-flash web_search）：%d 条" % len(out))
@@ -2814,7 +2896,43 @@ def _gather_info_legacy(model, log, force=0):
 # v3.0.95 删视觉链区间时误吞了本定义，2026-11-27 从 v3.0.94 原样找回。
 _KNOWN_DIMS = {
     "BCD-360WDCL": (630, 1905, 680),
+    # 2026-12-04 用户实锤要全：太平洋产品库官方参数页 760×450×83（与说明书 760×450、
+    # 开孔 700×400、净重 14.3kg 全部吻合，多方一致），尺寸铁律三格全出真数
+    "CS34B2U1": (760, 83, 450),
 }
+
+# ---------------- 具体品类探测 + 跨品类互斥（2026-12-04 文案三列全崩整改） ----------------
+# CS34B2U1 实锤：蓝底口径只有「厨电」大类 → AI 自己瞎猜具体类型（科科写燃气灶、
+# 文案三写电热水器、东星斑搬来 700W 洗碗机参数），联网搜参又把别家产品的
+# 34L/额定功率 700W 混进真数据池。病根=没人认出「电磁灶」。这三件套一起治：
+_APPLIANCE_TYPES = ("嵌入式电磁灶", "双头电磁灶", "电磁灶", "电陶炉", "集成灶", "燃气灶",
+                    "吸油烟机", "油烟机", "消毒柜", "蒸烤箱", "烤箱", "微波炉", "洗碗机",
+                    "电热水器", "燃气热水器", "热水器", "净水器", "冰箱", "冷柜", "酒柜",
+                    "洗衣机", "干衣机", "空调", "电视", "破壁机", "电风扇", "取暖器")
+
+
+def detect_type(*texts):
+    """从各路资料里认出具体品类：按来源顺序，先到先得；同一来源里
+    命中次数多者优先、次数同则词长长者优先。认不出返回 ''。"""
+    for blob_t in texts:
+        blob = str(blob_t or "")
+        if not blob:
+            continue
+        _cnt = {}
+        for w in _APPLIANCE_TYPES:
+            _c = blob.count(w)
+            if _c:
+                _cnt[w] = (_c, len(w))
+        if _cnt:
+            # 次数优先，其次词长（「电热水器」压过「热水器」），最后词表序
+            return sorted(_cnt.items(), key=lambda kv: (-kv[1][0], -kv[1][1]))[0][0]
+    return ""
+
+
+def type_conflict_words(text, keep):
+    """text 里出现的、除 keep 以外的家电类型词——互斥 ban / 脏参数过滤用。"""
+    _t = str(text or "")
+    return [w for w in _APPLIANCE_TYPES if w != keep and w in _t]
 
 def _ensure_dims_legacy(info, mdir, img_urls=None, log=None):
 
@@ -5755,7 +5873,24 @@ def _build_cfg(info, prod_size_ok=True, mdir=None, ai_dims=None, log=None):
         info["brand"] = str(row["b"]).strip()
     brand = (info.get("brand") or "海尔").strip()
     cat = pei_core.cat_name(info) or ""
+    # 2026-12-04 品类整改第一步：从标题/品名/参数/说明书要点里认具体品类
+    # （电磁灶/燃气灶/洗碗机…）——认出来就把「厨电」大类升级成具体类型，
+    # line1/品类词/文案链全跟着换真类型，AI 不再自己瞎猜。
+    _man_txt = "；".join(str(x) for x in (info.get("manual") or []) if str(x).strip())
+    _type = detect_type(info.get("title"), info.get("pname"), _man_txt,
+                        "；".join("%s:%s" % (k, v) for k, v in (info.get("props") or [])))
+    if _type and cat in ("", "厨电", "电器", "家电"):
+        cat = _type
+    elif _type and _type != cat and (len(_type) > len(cat)):
+        cat = _type
     cap = pei_core.capacity_str(info) or ""
+    # 2026-12-04 品类整改第二步：容量词只在带容量口径的品类上挂——电磁灶/灶具
+    # 压根没有 34L 这种容量（CS34B2U1 被欣盛图读参灌了别家 34L 实锤），一律不进标题
+    _CAP_TYPES = ("冰箱", "冷柜", "酒柜", "洗衣机", "干衣机", "洗碗机", "电热水器",
+                  "燃气热水器", "热水器", "微波炉", "烤箱", "净水器")
+    if cap and _type and not any(t in _type for t in _CAP_TYPES) and not any(
+            t in cat for t in _CAP_TYPES):
+        cap = ""
     # 2026-11-22 CWC16-B07BK 实锤：品名/标题的 N套 = 整机总量口径（自家价格表），
     # 优先于参数「装载容量 8套/每抽屉」（双子抽屉 8×2=16）——标题容量跟整机口径一致
     _tcm = re.search(r"(\d{1,2})套", str(info.get("title") or ""))
@@ -5798,6 +5933,11 @@ def _build_cfg(info, prod_size_ok=True, mdir=None, ai_dims=None, log=None):
         if _labeled_in and ks in ("宽度", "高度", "深度", "宽", "高", "深"):
             continue
         _pool.append((ks, vs))
+    # 2026-12-04 品类整改第三步：跨品类脏参数一票过滤（CS34B2U1 参数池被灌进
+    # 别家 34L/额定功率700W 实锤）——键值里带其它家电类型词的行整行不进池
+    if _type:
+        _pool = [(k, v) for k, v in _pool
+                 if not any(w in (k + v) for w in type_conflict_words(k + v, _type))]
     rows = _curate_param_rows(_pool, 8)
     # 尺寸：参数没有时查多方核实过的已知库（360WDCL=宽630×高1905×深680，ZOL/太平洋/天马三源一致）；
     # 都没有就不标数字——瞎标 (500,800,500) 是造假（2026-10-22 自查砍掉）
@@ -5817,8 +5957,37 @@ def _build_cfg(info, prod_size_ok=True, mdir=None, ai_dims=None, log=None):
         pass
     elif ai_dims:
         dims = list(ai_dims)
-    elif _have_si:
+    elif _have_si and list(dims or ()) != list(
+            _KNOWN_DIMS.get(model) or _KNOWN_DIMS.get(norm_model(model) or "") or ()):
+        # 官方尺寸图在场时 AI 读数才权威（ES60H-Q3 图文矛盾实锤）——但 KNOWN_DIMS
+        # 是人工多方核实的库值（CS34B2U1=太平洋 760×450×83 实锤），图上没标高时
+        # 不许把它清成 None（2026-12-04 尺寸铁律：宽高深三格必须有真数）
         dims = None
+    # 2026-12-04 半截尺寸补全（CS34B2U1 铁律实锤：AI 从官方尺寸图只读出宽 760/
+    # 深 450 两数，图上没标高——KNOWN_DIMS 多方核实的完整三数（太平洋产品库
+    # 760×450×83）在逐位不冲突时补齐缺位；宽深对不上绝不覆盖来源真数。
+    # 缺位口径：元素不足 3 个，或任一位是 0/None——_ocr_dims3 品尺寸行两数返回
+    # (宽, 0, 深)，个数满 3 但高位是 0，必须按值判缺位）
+    if dims:
+        try:
+            _dl = list(dims)[:3]
+            _has_gap = len(_dl) < 3 or any(
+                (x is None) or (not str(x).strip()) or (not float(x))
+                for x in _dl)
+            if _has_gap:
+                _kd = _KNOWN_DIMS.get(model) or _KNOWN_DIMS.get(norm_model(model) or "")
+                if _kd:
+                    _dp3 = []
+                    for _x in _dl:
+                        _dp3.append(int(round(float(_x))) if _x is not None and str(_x).strip() and float(_x) else 0)
+                    while len(_dp3) < 3:
+                        _dp3.append(0)
+                    _kd3 = [int(round(float(x))) for x in list(_kd)[:3]]
+                    if ((_dp3[0] in (0, _kd3[0])) and (_dp3[1] in (0, _kd3[1]))
+                            and (_dp3[2] in (0, _kd3[2]))):
+                        dims = tuple(_kd3)
+        except Exception:
+            pass
     if cap and cap[0].isdigit():
         capn = re.sub(r"[^0-9.]", "", cap.split("kg")[0] if "kg" in cap else cap)
     else:
@@ -5854,6 +6023,15 @@ def _build_cfg(info, prod_size_ok=True, mdir=None, ai_dims=None, log=None):
             size_pills = []
     else:
         size_pills = []
+    # 2026-12-04 用户铁律「每个型号的尺寸图都要有宽高深」：三格胶囊永远渲染。
+    # 官方只发布部分三围时（CS34B2U1 实锤：只有 760×450，高全网无官方数）——
+    # dims_partial 缺位记 None，渲染层数字格照印、缺位格印「以实物为准」；
+    # 绝不编数（瞎标是造假，2026-10-22 自查砍掉过），也绝不出空白卡。
+    _dims_p = None
+    if _d3n and (_d3n[0] or _d3n[1] or _d3n[2]):
+        _dims_p = [(x if x else None) for x in _d3n[:3]]
+        while len(_dims_p) < 3:
+            _dims_p.append(None)
     # 最小开孔尺寸（嵌入式机型装机最关心的数字，2026-11-21 CWC8 实锤）：img4 底部一并印上
     # 键名常带后缀（「最小开孔尺寸(宽*深*高mm)」实锤）→ 子串匹配
     hole_dims = ""
@@ -5989,6 +6167,8 @@ def _build_cfg(info, prod_size_ok=True, mdir=None, ai_dims=None, log=None):
         "size_label": "尺寸（宽×高×深）",
         "size_pills": size_pills,
         "dims": list(_d3n) if _dims_full else None,
+        # 2026-12-04 尺寸铁律：部分三围也记下来（缺位 None），尺寸图三格永远渲染
+        "dims_partial": _dims_p,
         "cells": cells,
         # 2026-11-26 AI 科科份标记：重渲染（缓存命中）看到它就直接沿用快照
         # titles/points，不让本地 hard 重算把 AI 写的卖点顶掉
@@ -6596,7 +6776,9 @@ def generate(model, force=0, log=None, chain="book", copyonly=0, pickdone=0, ski
                     # 2026-11-21 CWC8-B57GHU1 实锤：快照 cat 是废词「电器/家电」时快照也
                     # 不能信——品类错了卖点模板全串品类（洗碗机出「冷藏冷冻分储」），
                     # 重渲染救不回来，落完整抓取链自愈一次（pname 认品类 → 重写 set.json）
-                    if str(_cfg.get("cat") or "") not in ("", "电器", "家电"):
+                    # 2026-12-04 CS34B2U1 实锤补「厨电」：大类词快照同样不可信
+                    # （蓝底口径只有「厨电」→ AI 瞎猜类型，三列文案全崩），一并挡掉。
+                    if str(_cfg.get("cat") or "") not in ("", "电器", "家电", "厨电"):
                         return _rerender_cached(model, mdir, _old, log)
             except Exception:
                 pass

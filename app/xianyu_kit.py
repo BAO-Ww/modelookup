@@ -33,9 +33,20 @@ if os.name == "nt":
     _FD = os.path.join(os.environ.get("WINDIR", "C:/Windows"), "Fonts")
     F_BOLD = os.path.join(_FD, "msyhbd.ttc")
     F_REG = os.path.join(_FD, "msyh.ttc")
-else:   # macOS 同 kitset 口径：STHeiti 双文件最稳
-    F_BOLD = "/System/Library/Fonts/STHeiti Medium.ttc"
-    F_REG = "/System/Library/Fonts/STHeiti Light.ttc"
+else:   # macOS：2026-12-04 用户铁律「所有用到的字体都用微软雅黑」——assets 内置，
+        # 本机字体目录兜底，最后才退 STHeiti（与 kitset 同口径）
+    def _msyh_path(name):
+        for c in (os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "fonts", name),
+                  os.path.join(os.path.expanduser("~"), "Library", "Fonts", name),
+                  os.path.join("/Library", "Fonts", name)):
+            try:
+                if os.path.isfile(c):
+                    return c
+            except Exception:
+                pass
+        return None
+    F_BOLD = _msyh_path("msyhbd.ttc") or "/System/Library/Fonts/STHeiti Medium.ttc"
+    F_REG = _msyh_path("msyh.ttc") or "/System/Library/Fonts/STHeiti Light.ttc"
 
 _fb, _fr = {}, {}
 
@@ -278,19 +289,27 @@ def gen_size(prod, sizeimg, dims, model, cap, brand, logo, sketch=None):
     except Exception:
         ok = False
     triples = [("WIDTH", "宽 mm"), ("HEIGHT", "高 mm"), ("DEPTH", "深 mm")]
-    if ok:
-        nums = [str(int(x)) for x in dims[:3]]
-    else:
-        nums = ["以实物为准"] * 3
-    for (en, cn), num, x in zip(triples, nums, [30, 375, 720]):
+    # 2026-12-04 用户铁律「每个型号的尺寸图都要有宽高深」：三格永远渲染；
+    # 部分三围（dims 带 None/0 缺位，CS34B2U1 实锤 760×450 高未发布）——
+    # 有数的格印真数、缺的格印「以实物为准」，绝不编数也绝不吞真数。
+    _vals = [None, None, None]
+    try:
+        _raw = list(dims)[:3] if dims else []
+        for _i in range(min(3, len(_raw))):
+            _s = str(_raw[_i]).strip()
+            if _s and _s not in ("0", "None") and float(_s) > 0:
+                _vals[_i] = str(int(float(_s)))
+    except Exception:
+        _vals = [None, None, None]
+    for (en, cn), num, x in zip(triples, _vals, [30, 375, 720]):
         d.rounded_rectangle((x, 708, x + 330, 878), radius=16,
                             fill=CARD, outline=LIGHT, width=2)
         cx = x + 165
         d.text((cx, 726), en, font=R(18), fill=GRAY, anchor="ma")
-        if ok:
+        if num:
             d.text((cx, 752), num, font=B(56), fill=RED, anchor="ma")
         else:
-            d.text((cx, 800), num, font=B(24), fill=GRAY, anchor="mm")
+            d.text((cx, 800), "以实物为准", font=B(24), fill=GRAY, anchor="mm")
         d.text((cx, 842), cn, font=R(20), fill=INK, anchor="ma")
     footer(d, brand)
     return im

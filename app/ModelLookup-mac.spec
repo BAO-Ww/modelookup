@@ -43,6 +43,9 @@ datas = [
     (os.path.join(A, "logos", "casarte_dark.png"), "assets/logos"),
     (os.path.join(A, "logos", "casarte_white.png"), "assets/logos"),
     (os.path.join(A, "logos", "leader_dark.png"), "assets/logos"),
+    # 微软雅黑（2026-12-04 用户铁律「所有用到的字体都用微软雅黑」）：出图字体随包分发
+    (os.path.join(A, "fonts", "msyh.ttc"), "assets/fonts"),
+    (os.path.join(A, "fonts", "msyhbd.ttc"), "assets/fonts"),
     (os.path.join(A, "logos", "leader_white.png"), "assets/logos"),
 ]
 

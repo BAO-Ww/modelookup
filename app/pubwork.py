@@ -23,6 +23,47 @@ import time
 from paths import reveal
 from renderlock import serialized
 
+def _ui_yahei(sz, bold=False):
+    """2026-12-04 用户铁律「所有用到的字体都用微软雅黑」：拼图/贴图等杂版字体统一雅黑。
+    assets/fonts 打包内 → 本机字体目录 → Windows 系统 → 雅黑缺场退黑体/默认。"""
+    import os as _os
+    try:
+        import paths as _paths
+    except Exception:
+        _paths = None
+    try:
+        from PIL import ImageFont as _IF
+    except Exception:
+        _IF = None
+    if _IF is None:
+        raise RuntimeError("no PIL")
+    _n = "msyhbd.ttc" if bold else "msyh.ttc"
+    _cands = []
+    try:
+        _cands.append(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)),
+                                    "assets", "fonts", _n))
+    except Exception:
+        pass
+    try:
+        if _paths is not None:
+            _cands.append(_paths.rp(_os.path.join("fonts", _n)))
+    except Exception:
+        pass
+    _cands += [_os.path.join(_os.path.expanduser("~"), "Library", "Fonts", _n),
+               _os.path.join("/Library", "Fonts", _n)]
+    _fb = "/System/Library/Fonts/STHeiti Medium.ttc"
+    _cands.append(_fb)
+    _cands.append(r"C:\Windows\Fonts\msyhbd.ttc" if bold else r"C:\Windows\Fonts\msyh.ttc")
+    for _c in _cands:
+        try:
+            if _c and _os.path.isfile(_c):
+                return _IF.truetype(_c, sz)
+        except Exception:
+            continue
+    return _IF.truetype(_fb, sz)
+
+
+
 # ---------------------------------------------------------------- 素材根与型号目录
 
 _ROOT = [None]
@@ -702,7 +743,7 @@ def _ai_props_from_images(model, log):
                 board = Image.new("RGB", (cw * COLS, ch * ROWS), "white")
                 dr = ImageDraw.Draw(board)
                 try:
-                    fnt = ImageFont.truetype(r"C:\Windows\Fonts\arialbd.ttf", 26)
+                    fnt = ImageFont.truetype(_ui_yahei(26, bold=True))   # 2026-12-04 铁律：拼图标签也用微软雅黑
                 except Exception:
                     fnt = ImageFont.load_default()
                 for i, t in enumerate(tiles):

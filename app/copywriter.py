@@ -52,6 +52,47 @@ def _safe_dir(nm):
 from paths import wp
 from net import urlopen_ssl
 
+def _ui_yahei(sz, bold=False):
+    """2026-12-04 用户铁律「所有用到的字体都用微软雅黑」：拼图/贴图等杂版字体统一雅黑。
+    assets/fonts 打包内 → 本机字体目录 → Windows 系统 → 雅黑缺场退黑体/默认。"""
+    import os as _os
+    try:
+        import paths as _paths
+    except Exception:
+        _paths = None
+    try:
+        from PIL import ImageFont as _IF
+    except Exception:
+        _IF = None
+    if _IF is None:
+        raise RuntimeError("no PIL")
+    _n = "msyhbd.ttc" if bold else "msyh.ttc"
+    _cands = []
+    try:
+        _cands.append(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)),
+                                    "assets", "fonts", _n))
+    except Exception:
+        pass
+    try:
+        if _paths is not None:
+            _cands.append(_paths.rp(_os.path.join("fonts", _n)))
+    except Exception:
+        pass
+    _cands += [_os.path.join(_os.path.expanduser("~"), "Library", "Fonts", _n),
+               _os.path.join("/Library", "Fonts", _n)]
+    _fb = "/System/Library/Fonts/STHeiti Medium.ttc"
+    _cands.append(_fb)
+    _cands.append(r"C:\Windows\Fonts\msyhbd.ttc" if bold else r"C:\Windows\Fonts\msyh.ttc")
+    for _c in _cands:
+        try:
+            if _c and _os.path.isfile(_c):
+                return _IF.truetype(_c, sz)
+        except Exception:
+            continue
+    return _IF.truetype(_fb, sz)
+
+
+
 API_URL = "https://open.bigmodel.cn/api/paas/v4/chat/completions"
 # 2026-11-12 安全整改：内置明文 key 已删除。
 # 起因：key 硬编码在公开仓库，被爬虫抓走跑 DeepSeek 烧钱（硅基流动账单实锤）。
@@ -1887,7 +1928,7 @@ def _xs_img_params(model, xs, log):
                 board = Image.new("RGB", (cw * COLS, ch * ROWS), "white")
                 dr = ImageDraw.Draw(board)
                 try:
-                    fnt = ImageFont.truetype(r"C:\Windows\Fonts\arialbd.ttf", 26)
+                    fnt = ImageFont.truetype(_ui_yahei(26, bold=True))   # 2026-12-04 铁律：拼图标签也用微软雅黑
                 except Exception:
                     fnt = ImageFont.load_default()
                 for i, t in enumerate(tiles):
@@ -2588,6 +2629,50 @@ def glm_copy(model, kind, data, log):
             data['pname'] = _scfg['title']
         if not data.get('dims') and _scfg.get('dims'):
             data['dims'] = _scfg['dims']
+    # 2026-12-04 groups 脏行过滤（CS34B2U1 实锤：联网搜参把别家产品参数
+    # 「34L/额定功率700W」混进参数池，三列文案跟着崩）：facts 是 AI 唯一事实源，
+    # 脏行进了 facts 数字闸拦不住——先认具体类型，再把两类脏行整行剔掉：
+    # ①键值含互斥类型词的行（热水器/洗碗机等串台键）；
+    # ②容量行挂错品类（电磁灶没有 34L——口径对齐 kitset._build_cfg 的 _CAP_TYPES），
+    #   以及「洗涤/烘干」特征键挂到非洗洗碗品类上。
+    try:
+        import kitset as _kdt0
+        _type0 = _kdt0.detect_type(
+            data.get('pname'), _scfg.get('title'), _scfg.get('line1'), _scfg.get('line2'),
+            "；".join(str(x) for x in (data.get('manual') or [])))
+        _conf0 = (_kdt0.type_conflict_words(
+            str(data.get('cat') or '') + str(data.get('pname') or ''), _type0)
+            if _type0 else ())
+        _cat_now = str(data.get('cat') or '') + (_type0 or '')
+        _is_cap = any(t in _cat_now for t in (
+            "冰箱", "冷柜", "酒柜", "洗衣机", "干衣机", "洗碗机", "电热水器",
+            "燃气热水器", "热水器", "微波炉", "烤箱", "净水器"))
+        _is_wash = any(t in _cat_now for t in ("洗碗机", "洗衣机", "干衣机"))
+        _cap_kv_re = re.compile(r'^\d+(\.\d+)?\s*(L|升)$')
+        if _conf0 or not _is_cap or not _is_wash:
+            _g0 = []
+            for _gg, _kv in (data.get('groups') or []):
+                if isinstance(_kv, (list, tuple)):
+                    _kv2 = []
+                    for a, b in _kv:
+                        _ab = str(a or '') + str(b or '')
+                        if any(w in str(a or '') or w in str(b or '') for w in _conf0):
+                            continue
+                        if not _is_cap and ('容量' in str(a or '') or _cap_kv_re.match(str(b or '').strip())):
+                            continue
+                        if not _is_wash and any(w in str(a or '') for w in ('洗涤', '烘干', '漂洗')):
+                            continue
+                        _kv2.append((a, b))
+                    if _kv2:
+                        _g0.append((_gg, _kv2))
+                else:
+                    _g0.append((_gg, _kv))
+            data['groups'] = _g0
+        # 大类升级成具体类型：facts 里的「品类:」跟真类型走，AI 不再裸猜
+        if _type0 and str(data.get('cat') or '').strip() in ('', '厨电', '电器', '家电'):
+            data['cat'] = _type0
+    except Exception:
+        pass
     facts = _facts_text(data, model)
     has_params = bool(data.get('groups'))
     no_params = ("（本次没有抓到参数表，只有型号：文案里绝不允许出现任何具体参数和数字，"
@@ -2605,9 +2690,29 @@ def glm_copy(model, kind, data, log):
     except Exception:
         cat_block, bans = "品类：未识别（只写参数表里真实存在的项）", ()
     # 跨品类护栏（2026-11-20 实锤「开着空调也不心疼电费」出现在冰箱文案里）：
-    # 认出是冰箱就禁提别的大家电，AI 串台词一票剔除。
+    # 认出品类就禁提别的大家电，AI 串台词一票剔除。
+    # 2026-12-04 品类整改（CS34B2U1 三列全崩实锤：科科写燃气灶/文案三写电热水器/
+    # 东星斑搬来 700W 洗碗机参数）：从标题/品名/参数/说明书要点认**具体品类**，
+    # 全品类互斥 ban（不再只有冰箱有这道闸），并把大类（厨电/电器）升级成具体类型。
+    _type_full = ""
+    try:
+        import kitset as _kdt
+        _type_full = _kdt.detect_type(
+            data.get('pname'), _scfg.get('title'), _scfg.get('line1'), _scfg.get('line2'),
+            "；".join(str(x) for x in (data.get('manual') or [])),
+            "；".join("%s:%s" % (a, b) for _g, _kv in (data.get('groups') or [])
+                      if isinstance(_kv, (list, tuple))
+                      for a, b in _kv if isinstance(a, str) and isinstance(b, str)))
+    except Exception:
+        _type_full = ""
     if '冰箱' in (str(data.get('cat') or '') + str(data.get('pname') or '')):
         bans = tuple(bans) + ('空调', '洗衣机', '电视', '微波炉', '洗碗机')
+    if _type_full:
+        bans = tuple(bans) + tuple(_kdt.type_conflict_words(
+            str(data.get('cat') or '') + str(data.get('pname') or ''), _type_full))
+        # 大类升级成具体类型：文案的品类词/事实里的「品类:」都跟真类型走
+        if str(data.get('cat') or '').strip() in ('', '厨电', '电器', '家电'):
+            data['cat'] = _type_full
     kk_titles = ('注意：这是正品全新机——标题里必须用「全新机」，绝不许出现「展示样机/样机/全新原封」字样。'
                  if kind != 's' else
                  '注意：这是展示样机——标题里必须用「展示样机/功能完好」，绝不许出现「全新机/全新/全新原封」字样。')
@@ -3149,13 +3254,21 @@ def make_featured(mdir, price, log):
             except ValueError:
                 pass
             font = None
-            for fn in ('C:/Windows/Fonts/msyhbd.ttc', 'C:/Windows/Fonts/msyh.ttc', 'C:/Windows/Fonts/simhei.ttf',
+            # 2026-12-04 用户铁律「所有用到的字体都用微软雅黑」：assets 内置雅黑优先
+            _ya = _ui_yahei(46, bold=True)
+            try:
+                for fn in (None, 'C:/Windows/Fonts/msyhbd.ttc', 'C:/Windows/Fonts/msyh.ttc',
                            '/System/Library/Fonts/STHeiti Medium.ttc', '/System/Library/Fonts/PingFang.ttc'):
-                try:
-                    font = ImageFont.truetype(fn, 46)
-                    break
-                except Exception:
-                    continue
+                    if fn is None:
+                        font = _ya
+                        break
+                    try:
+                        font = ImageFont.truetype(fn, 46)
+                        break
+                    except Exception:
+                        continue
+            except Exception:
+                font = None
             d = ImageDraw.Draw(canvas)
             if font:
                 txt = '+ ' + p

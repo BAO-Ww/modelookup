@@ -1336,6 +1336,11 @@ def img_size(info, front, out):       # 聚光·尺寸图：闲鱼新样式（20
                     pass
         pills = cfg.get("size_pills") or []
         dims = cfg.get("dims")
+        # 2026-12-04 尺寸铁律：全三围没有时退部分三围（缺位 None→卡上印「以实物为准」）
+        if not (dims and len(dims) >= 3 and all(str(x).strip() not in ("", "0", "None") for x in list(dims)[:3])):
+            _dp = cfg.get("dims_partial")
+            if _dp and any(_dp):
+                dims = list(_dp)
     except Exception:
         si, pills, dims = None, [], None
     if si:
@@ -1356,6 +1361,18 @@ def img_size(info, front, out):       # 聚光·尺寸图：闲鱼新样式（20
     except Exception:
         _logo = None
     _sk = None
+    if front is None:
+        # 2026-12-04 CS34B2U1 实锤：对账重出路径（kitset.sync_spot_size）front=None
+        # 传进来 → 实物展示格空白卡。回退 kitset 权威机图（product.png 在盘即贴，
+        # 抠边交给 gen_size 内部的 product_tight），不许再出空格。
+        try:
+            import kitset as _ksf0
+            _kd0 = _ksf0.model_dir((P.get('model') or '').strip())
+            _pp = os.path.join(_kd0, "product.png")
+            if os.path.isfile(_pp):
+                front = Image.open(_pp).convert("RGBA")
+        except Exception:
+            front = None
     if not si and front is not None:
         try:
             _sk = _sketch_rgba(front, color=(28, 30, 34))
