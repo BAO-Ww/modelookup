@@ -32,6 +32,16 @@ class ApiPostMixin:
 
     def do_POST(self):
         u = urllib.parse.urlparse(self.path)
+        if u.path == "/api/jshlogin":
+            # 2026-12-08 聚水潭绑定：拉起 JSH_WIN 登录（后台轮询登录态自动抓 cookie）
+            try:
+                import jsh as _jsh
+                threading.Thread(target=_jsh.jsh_login_open,
+                                 args=(state.LOG.append,), daemon=True).start()
+                self._send(200, json.dumps({"ok": True}, ensure_ascii=False))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "msg": str(e)}, ensure_ascii=False))
+            return
         if u.path == "/api/perm":
             # 页面登录后把权限表报上来（原生菜单点按时校验）
             try:

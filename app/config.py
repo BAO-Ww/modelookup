@@ -96,3 +96,10 @@ PORTS = [17321, 17322, 17323, 17324, 17325, 17326, 17327, 17328]
 HOST = "127.0.0.1"
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+
+# ---------------- 聚水潭商品源（2026-12-08 用户令「所有找图/参数/说明书全从聚水潭找」） ----------------
+JSH_ENTRY = "https://www.jsh.com/login-single"          # 登录入口（oauth 完整流程）
+JSH_GOODS_PAGE = "https://www.jsh.com/pc-goods/my-goods"  # 我的商品页
+JSH_USER = "17363974380"     # 聚水潭登录账号（2026-12-08 用户提供）
+JSH_PASS = "Ting891130@"
+JSH_COOKIE_FILE = "jsh_cookies.json"

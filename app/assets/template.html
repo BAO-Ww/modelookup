@@ -670,6 +670,8 @@ mark.hlm{background:#fff3bf;color:inherit;padding:0 1px;border-radius:3px}
         <!-- 2026-10-31 22:03 用户令：变更日志 / 嫌疑价 / 表格视图 三个功能下线（入口与快捷键一并撤） -->
         <button class="chip" id="extver">更新日志</button>
         <button class="chip" id="extwater">水印</button>
+        <!-- 2026-12-08 用户令「所有找图/参数/说明书全从聚水潭找」：绑定窗口入口 -->
+        <button class="chip" id="jshbtn" title="绑定聚水潭：登录一次（17363974380），之后出图的图/参数/说明书全从聚水潭商品档案拿">绑定聚水潭</button>
 
       </div>
       <input type="file" id="imgfile" accept="image/*" style="display:none">
@@ -2718,6 +2720,28 @@ function refreshPerm(){
     if (before !== after) run();      // 权限真变了：价格列/成本下拉/按钮全按新表重排
   }).catch(function(){});
 }
+/* 聚水潭绑定（2026-12-08 用户令「所有找图/参数/说明书全从聚水潭找」）：
+   点「绑定聚水潭」→ 后端拉起登录窗，用户登录一次，cookie 存住后抓取全走商品档案。 */
+(function(){
+  var jb = document.getElementById('jshbtn');
+  if (jb) jb.addEventListener('click', function(){
+    jb.disabled = true;
+    var old = jb.textContent;
+    jb.textContent = '正在打开聚水潭…';
+    fetch('/api/jshlogin', {method:'POST'}).then(function(r){ return r.json(); }).then(function(d){
+      if (d && d.ok) {
+        jb.textContent = '已打开登录窗口';
+        setTimeout(function(){ jb.textContent = old; jb.disabled = false; }, 4000);
+      } else {
+        jb.textContent = '打开失败';
+        setTimeout(function(){ jb.textContent = old; jb.disabled = false; }, 4000);
+      }
+    }).catch(function(){
+      jb.textContent = '打开失败';
+      setTimeout(function(){ jb.textContent = old; jb.disabled = false; }, 4000);
+    });
+  });
+})();
 function applyPermBar(){
   var b = document.getElementById('updbtn'), s = document.getElementById('stkbtn');
   if (b) b.hidden = !pok('upd_kdocs');

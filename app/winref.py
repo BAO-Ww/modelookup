@@ -13,6 +13,8 @@ LOGIN_WIN = None       # 金山文档登录/取数窗口（先建好藏着）
 LOGIN_CLOSED = threading.Event()
 YY_WIN = None          # 用友登录窗口（先建好藏着）
 YY_CLOSED = threading.Event()
+JSH_WIN = None         # 聚水潭登录/绑定窗口（2026-12-08 商品源接入，先建好藏着）
+JSH_CLOSED = threading.Event()
 
 
 def js_eval(win, script, default=None):

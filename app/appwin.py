@@ -685,6 +685,18 @@ def run_app(httpd, port, startup_xlsx=None):
     except Exception:
         pass
 
+    # 2026-12-08 用户令「所有找图/参数/说明书全从聚水潭找」：绑定窗口先建好藏着
+    winref.JSH_WIN = webview.create_window(
+        "绑定聚水潭 · 登录一次，抓图/参数/说明书全从商品档案拿",
+        html="<body style='background:#fff;font:14px \"Microsoft YaHei\";padding:30px;color:#5b6577'>"
+             "正在打开聚水潭…</body>",
+        width=1180, height=860, hidden=True,
+    )
+    try:
+        winref.JSH_WIN.events.closed += lambda: winref.JSH_CLOSED.set()
+    except Exception:
+        pass
+
     def on_main_closed():
         set_state("error", "窗口已关闭")
         try:
@@ -695,6 +707,11 @@ def run_app(httpd, port, startup_xlsx=None):
         try:
             if winref.YY_WIN is not None and not winref.YY_CLOSED.is_set():
                 winref.YY_WIN.destroy()
+        except Exception:
+            pass
+        try:
+            if winref.JSH_WIN is not None and not winref.JSH_CLOSED.is_set():
+                winref.JSH_WIN.destroy()
         except Exception:
             pass
         try:

@@ -3097,7 +3097,60 @@ def _gather_info(model, log, force=0):
 
     _miss_gw = not _src_has("官网")
     _low_props = len((info or {}).get("props") or []) < 5
-    # 2026-11-24 用户令「官网的文件夹就是放官网抓取的」：force=1（完整重出）时官网层
+    # 2026-12-08 用户令「所有找图/参数/说明书全从聚水潭找，全部不要旧的」：
+    # 聚水潭商品档案（jsh.com/pc-goods/my-goods）是唯一优先源——图和参数都从自家
+    # 商品档案拿。未绑定/会话失效自动登录（账密内置），冒验证码才要人工（窗口已
+    # 拉起，用户输完点登录即可）；聚水潭没抓到时退旧链出图，绝不空手。
+    _jsh_hit = False
+    try:
+        import jsh as _jsh
+        if not _jsh.logged_in():
+            if not _jsh.ensure_login(log):
+                raise _jsh.JshAuthError("聚水潭等待人工绑定（窗口已打开）")
+        jinfo, jimgs = _jsh.gather(model, log)
+        if jinfo:
+            # 商品档案是权威：brand/title/cat/selling 整包用聚水潭；props 并入
+            # kitset 权威副本的独有键（说明书读参这些本地已核实的行不丢）
+            _old = info or {}
+            _have = {str(k).strip() for k, _v in (jinfo.get("props") or [])}
+            _old_add = [(k, v) for k, v in (_old.get("props") or [])
+                        if str(k).strip() not in _have]
+            jinfo["props"] = list(jinfo.get("props") or []) + _old_add
+            if _old.get("model") and not jinfo.get("model"):
+                jinfo["model"] = _old["model"]
+            info = jinfo
+            _jsh_hit = True
+            if log:
+                log("聚水潭商品档案接管：%s（参数合计 %d 条）"
+                    % (jinfo.get("title") or model, len(jinfo.get("props") or [])))
+        for u, tag in (jimgs or []):
+            imgs.append((u, "聚水潭"))
+    except Exception as e:
+        if log:
+            log("聚水潭源没抓到（退旧链出图）：%s" % e)
+    if _jsh_hit:
+        # 聚水潭已给参数+图：跳过官网层（不再抓官网——用户令「全部不要旧的」），
+        # 说明书站只补尺寸线稿（官方尺寸源头仍只在说明书）。
+        if log:
+            log("按用户令跳过官网/欣盛层（聚水潭为唯一商品源）")
+        book = None
+        try:
+            book = _book_fetch(model, log) if callable(globals().get("_book_fetch")) else None
+        except Exception as _be:
+            if log:
+                log("说明书补抓失败（不影响聚水潭主源）：%r" % (_be,))
+            book = None
+        if book and book.get("rows"):
+            have = {str(k) for k, _v in (info.get("props") or [])}
+            for k, v in book["rows"]:
+                if str(k) not in have:
+                    info.setdefault("props", []).append((k, v))
+            if log:
+                log("说明书补参：%d 条（合计 %d 条）" % (len(book["rows"]), len(info.get("props") or [])))
+        if book and book.get("imgs"):
+            imgs.extend([(u, "说明书") for u in book["imgs"] if u])
+        return info, imgs
+    # force=1（完整重出）时官网层
     # 强制重抓——官网/ 目录里躺着的可能是旧链错位图（说明书示意图，srcmap 来源≠官网），
     # _src_has 只看「目录里有图」会误判官网已抓、官网参数（含能效等级）永远进不来。
     if _miss_gw or _low_props or force:

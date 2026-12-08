@@ -46,6 +46,19 @@ class ApiGetMixin:
         # ---------- 剪贴板读文本（2026-12-01 Mac 修复）：搜索框「点击=粘贴」原来走
         # navigator.clipboard.readText()，WKWebView 里没有授权提示 UI、永远被拒且静默
         # 失败 → Mac 上点了没反应。改走后端读系统剪贴板：Mac pbpaste / Win pywin32。 ----------
+        if path == "/api/jshstatus":
+            # 聚水潭绑定状态（2026-12-08）：cookie 是否存活
+            try:
+                import jsh as _jsh
+                ok = _jsh.logged_in()
+                has = bool(_jsh.cookies_load())
+                self._send(200, json.dumps({"ok": True, "bound": ok, "hasCookie": has},
+                                           ensure_ascii=False))
+            except Exception as e:
+                self._send(200, json.dumps({"ok": True, "bound": False, "err": str(e)},
+                                           ensure_ascii=False))
+            return
+
         if path == "/api/clipread":
             try:
                 txt = ""
