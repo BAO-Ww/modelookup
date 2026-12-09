@@ -1,0 +1,58 @@
+name: dispatch-scheduler
+
+# 派班器收归 GitHub 原生（2026-12-09）：此前派班在 CF Worker Cron，靠 env GH_TOKEN
+# 查 runner/派发——令牌一失效整条链瘫（12-08/09 连续断档实锤：查不动→照派本机
+# →本机离线→派发失败）。改用 Actions 内置 github.token（跟随仓库权限，永不过期、
+# 无第三方依赖）：班点查最近 run（12 分钟窗口防重）→ 查本机 runner → 在线派本机
+# （mode=local）/ 离线派云班（mode=cloud，两条流水线都有 ubuntu 兜底 job）。
+# CF Worker Cron 保留作冗余：两边都有 12 分钟防重窗，谁先派成功另一边自动跳过。
+
+on:
+  schedule:
+    - cron: "50 0-15 * * *"      # 北京 8:50-23:50 每小时 → 金山价格/型号
+    - cron: "40 2 * * *"         # 北京 10:40 → 用友库存
+    - cron: "10 5,7 * * *"       # 北京 13:10 / 15:10 → 用友库存
+    - cron: "10,40 8-15 * * *"   # 北京 16:10-23:40 半时轮 → 用友库存
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Dispatch shift (local runner first, cloud fallback)
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const cron = (context.payload.schedule || [])[0] || '';
+            const map = {
+              '50 0-15 * * *': 'kdocs-cloud-data.yml',
+              '40 2 * * *': 'yonyou-cloud-stock.yml',
+              '10 5,7 * * *': 'yonyou-cloud-stock.yml',
+              '10,40 8-15 * * *': 'yonyou-cloud-stock.yml',
+            };
+            const wf = map[cron] || 'kdocs-cloud-data.yml';
+            const cutoff = Date.now() - 12 * 60000;
+            const runs = await github.rest.actions.listWorkflowRuns({
+              owner: context.repo.owner, repo: context.repo.repo,
+              workflow_id: wf, per_page: 1,
+            });
+            const last = (runs.data.workflow_runs || [])[0];
+            if (last && new Date(last.created_at).getTime() >= cutoff) {
+              core.info('recent run exists (' + (last.event || '?') + '), skip');
+              return;
+            }
+            const rl = await github.rest.actions.listSelfHostedRunnersForRepo({
+              owner: context.repo.owner, repo: context.repo.repo, per_page: 20,
+            });
+            const online = (rl.data.runners || []).some(r => r.status === 'online');
+            await github.rest.actions.createWorkflowDispatch({
+              owner: context.repo.owner, repo: context.repo.repo,
+              workflow_id: wf, ref: 'main',
+              inputs: { mode: online ? 'local' : 'cloud' },
+            });
+            core.info('dispatched ' + wf + ' mode=' + (online ? 'local' : 'cloud'));

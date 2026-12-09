@@ -35,7 +35,38 @@ from net import urlopen_ssl
 import winref
 from cloud import _cloud_token, cloud_req
 from config import APP_ID, CLOUD_HOST, _CLOUD_UA
-from paths import is_frozen
+from paths import is_frozen, wp
+
+
+def _dl_direct_fallback(tag, ver, zipf, log, proxy, _dlp, _pg):
+    """worker /appdl 通道挂了（502/下载不全）→ 直连 GitHub release 资产兜底。
+    （2026-12-09 根治：GH_TOKEN 失效连带 worker 代下 401→502，一键自更新卡死实锤。
+    本机 gh_token.txt 管理号已持久化；没有令牌自动跳过。）"""
+    try:
+        gt = ""
+        try:
+            with io.open(wp("gh_token.txt"), encoding="utf-8") as f:
+                gt = f.read().strip()
+        except Exception:
+            gt = ""
+        if not gt:
+            log("直连兜底跳过：本机没有 gh_token.txt")
+            return 0
+        asset = "ModelLookup-mac-%s.zip" % (ver or "")
+        url = ("https://github.com/BAO-Ww/modelookup/releases/download/"
+               + urllib.parse.quote(tag) + "/" + urllib.parse.quote(asset))
+        log("自更新兜底：worker 通道没下到，直连 GitHub release 试一次…")
+        hdrs = {"User-Agent": _CLOUD_UA, "Authorization": "token " + gt,
+                "Accept": "application/octet-stream"}
+        got, _total = _dlp(url, hdrs, zipf, proxy=proxy, progress=_pg, log=log)
+        return got
+    except Exception as e:
+        try:
+            os.remove(zipf)
+        except Exception:
+            pass
+        log("直连兜底失败：%s" % e)
+        return 0
 
 
 def app_bundle_path():
@@ -109,6 +140,8 @@ def _app_install_bg(log):
 
         got, total = _dlp(req.get_full_url(), dict(req.headers), zipf,
                           proxy=_upx, progress=_pg, log=log)
+        if got < 1048576:
+            got = _dl_direct_fallback(tag, ver, zipf, log, _upx, _dlp, _pg)
         if got < 1048576:
             state.set_state("error", "更新包下载不完整（%d 字节），重试一次" % got)
             return

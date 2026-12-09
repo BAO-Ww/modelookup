@@ -111,6 +111,38 @@ def xinsheng_follower():
         time.sleep(3600)                 # 每小时看一眼，满 30 天才真拉
 
 
+def _dl_direct_fallback(tag, ver, dest, log, proxy, _dlp, _pg):
+    """worker /appdl 通道挂了（502/下载不全）→ 直连 GitHub release 资产兜底。
+    （2026-12-09 根治：GH_TOKEN 失效连带 worker 代下 401→502，一键自更新两次卡死实锤
+    ——下载不完整时不再直接报错收工，直连试一次；本机 gh_token.txt 管理号已持久化，
+    子账号没有令牌自动跳过，正常都走 worker 通道用不上这层。）"""
+    try:
+        gt = ""
+        try:
+            with io.open(wp("gh_token.txt"), encoding="utf-8") as f:
+                gt = f.read().strip()
+        except Exception:
+            gt = ""
+        if not gt:
+            log("直连兜底跳过：本机没有 gh_token.txt")
+            return 0
+        asset = "ModelLookup-Setup-%s.exe" % (ver or APP_VERSION)
+        url = ("https://github.com/BAO-Ww/modelookup/releases/download/"
+               + urllib.parse.quote(tag) + "/" + urllib.parse.quote(asset))
+        log("自更新兜底：worker 通道没下到，直连 GitHub release 试一次…")
+        hdrs = {"User-Agent": _CLOUD_UA, "Authorization": "token " + gt,
+                "Accept": "application/octet-stream"}
+        got, _total = _dlp(url, hdrs, dest, proxy=proxy, progress=_pg, log=log)
+        return got
+    except Exception as e:
+        try:
+            os.remove(dest)
+        except Exception:
+            pass
+        log("直连兜底失败：%s" % e)
+        return 0
+
+
 def _app_install_bg(log):
     """软件自更新：从云端下安装包 → 静默覆盖安装 → 本进程退出让位（2026-10-08）。
     走 worker 中转（/appdl），客户端不用碰 GitHub。"""
@@ -149,6 +181,8 @@ def _app_install_bg(log):
 
         got, total = _dlp(req.get_full_url(), dict(req.headers), dest,
                           proxy=_upx, nchunks=24, progress=_pg, log=log)
+        if got < 1048576:
+            got = _dl_direct_fallback(tag, ver, dest, log, _upx, _dlp, _pg)
         if got < 1048576:
             state.set_state("error", "安装包下载不完整（%d 字节），重试一次" % got)
             return
