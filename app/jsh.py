@@ -272,7 +272,7 @@ def jsh_auto_login(log):
     try:
         log("聚水潭会话失效，尝试用内置账号自动登录…")
         try:
-            winref.JSH_WIN.load_url(JSH_ENTRY)
+            winref.JSH_WIN.load_url(JSH_SSO_URL)   # 2026-12-09：直接上表单页，ENTRY 页转圈等不到表单
         except Exception:
             pass
         # 等登录表单出现（SPA 路由，最多 30 秒）
@@ -313,6 +313,10 @@ def jsh_auto_login(log):
         if log:
             log("聚水潭自动登录提交：%s" % (r or "NOFORM"))
         if r not in ("CLICKED", "SUBMIT"):
+            try:
+                winref.JSH_WIN.load_url(JSH_SSO_URL)   # 2026-12-09：没提交成功就把表单给出来
+            except Exception:
+                pass
             return False
         # 最多等 90 秒确认登录态（冒验证码 → 用户在窗口里手动补验证码再点登录也算）
         for _ in range(180):
@@ -326,6 +330,11 @@ def jsh_auto_login(log):
                     return True
             except Exception:
                 pass
+        # 90 秒还没过（冒验证码等）→ 把登录表单给用户，别晾在「登录中」
+        try:
+            winref.JSH_WIN.load_url(JSH_SSO_URL)
+        except Exception:
+            pass
         return False
     except Exception as e:
         if log:
@@ -340,7 +349,10 @@ def jsh_login_open(log):
             log("聚水潭窗口不可用（本窗口环境不支持）")
         return
     try:
-        winref.JSH_WIN.load_url(JSH_ENTRY)
+        # 2026-12-09 用户实锤「没有输密码的窗口」：ENTRY 页无会话时永远停在
+        # 「登录中」转圈，表单永远不出——改加载 SSO authorize 页（无会话直接
+        # 弹登录表单，登录后自动回跳 www 侧写 cookie，_watch 照常收）
+        winref.JSH_WIN.load_url(JSH_SSO_URL)
         winref.JSH_WIN.show()
     except Exception:
         try:
@@ -391,6 +403,13 @@ def ensure_login(log):
     jsh_login_open(log)
     return False
 
+
+JSH_SSO_URL = ("https://c.jsh.com/open/oauth2/authorize?scope=base_userinfo"
+               "&response_type=code&redirect_uri=https%3A%2F%2Fwww.jsh.com"
+               "%2Flogin-single&client_id=afNGprZVSd2pMyt3e6PWKQ")
+# ↑ 浏览器（JSH_WIN）直接打开就是登录表单；登录成功回跳 www/login-single 写 cookie。
+#   2026-12-09 用户实锤「没有输密码的窗口」：JSH_ENTRY 无会话时永远停在「登录中」
+#   转圈，表单永远不出——自动填表等不到表单、人工也没得输，全是这一根因。
 
 # ------------------------------------------------------------------ 商品接口
 # 2026-12-08 端点已从商品子应用 JS（async_4210 路由块）破出并实弹验证，
