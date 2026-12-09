@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """kitset.py — 蓝底套图（2026-10-21 用户定稿，完全独立的第三样东西）
-跟「写文案」(api_get /copy) 和婷宝「配图」(tbyp) 零关系、零共用窗口。
+跟「写文案」(api_get /copy) 零关系、零共用窗口（2026-12-02 用户令：婷/写文案窗全删，tbyp 键下架）。
 能力 = kit_set_demo/_make_set.py 的渲染链原样搬入（用户手搓定稿的版式）：
   四张 1080×1080：①主图(两颗蓝胶囊+底部卖点行) ②核心参数 ③官方卖点2×2 ④产品尺寸
 规矩（preview.html 规矩栏）：图上无价格；首句两颗胶囊=品牌+品类+容量 / 特点+型号；
@@ -154,15 +154,12 @@ def _font(p, s):
     return ImageFont.truetype(p, s)
 
 
-def _brand_logo(cfg, white=False, h=34, max_w=200, ting=False):
-    """白字套图品牌 logo（2026-11-03 用户令「左上角用对应品牌的 logo」）：
+def _brand_logo(cfg, white=False, h=34, max_w=200):
+    """左上角品牌 logo（2026-11-03 用户令「左上角用对应品牌的 logo」）：
     海尔/卡萨帝/统帅各一张透明底 PNG（app/assets/logos/），white=True 取白色变体
     （深蓝横幅上用）。返回 RGBA 或 None（非三品牌/文件缺失时 None，调用方退回文字）。
     宽度不超 max_w（卡萨帝字标很扁，按宽反缩）。
-    ting=True（2026-11-27 用户令「婷的logo重新找一个，不能跟宝一样」→ 同日改口
-    「海尔logo就用一样的吧」）：卡萨帝=官方蓝徽章版、统帅=黑徽章版
-    （assets/logos/ *_ting_*.png）；海尔不分家直接用宝号同款（haier_ting_* 不再取）；
-    缺文件回退普通版。"""
+    （2026-12-09 用户令「生图只有宝」：ting 徽章变体链删除。）"""
     b = str(cfg.get("brand") or "").strip()
     key = {"海尔": "haier", "卡萨帝": "casarte", "统帅": "leader", "Leader": "leader",
            "LEADER": "leader"}.get(b) or ("leader" if "leader" in b.lower() else None)
@@ -170,11 +167,6 @@ def _brand_logo(cfg, white=False, h=34, max_w=200, ting=False):
         return None
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     p = os.path.join(base, "assets", "logos", "%s_%s.png" % (key, "white" if white else "dark"))
-    if ting and key != "haier":
-        _tp = os.path.join(base, "assets", "logos", "%s_ting_%s.png"
-                           % (key, "white" if white else "dark"))
-        if os.path.isfile(_tp):
-            p = _tp
     if not os.path.isfile(p):
         p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "logos",
                          "%s_%s.png" % (key, "white" if white else "dark"))
@@ -192,10 +184,9 @@ def _brand_logo(cfg, white=False, h=34, max_w=200, ting=False):
         return None
 
 
-def _paste_logo(d, C, cfg, xy, white=False, h=34, max_w=200, ting=False):
-    """左上角贴品牌 logo，返回贴图宽度（0=没贴，调用方退回原文字排版）。
-    ting=True 贴婷号专属 logo（_brand_logo 同参）。"""
-    im = _brand_logo(cfg, white=white, h=h, max_w=max_w, ting=ting)
+def _paste_logo(d, C, cfg, xy, white=False, h=34, max_w=200):
+    """左上角贴品牌 logo，返回贴图宽度（0=没贴，调用方退回原文字排版）。"""
+    im = _brand_logo(cfg, white=white, h=h, max_w=max_w)
     if im is None:
         return 0
     x, y = xy
@@ -530,22 +521,10 @@ def _header(d, cn):
     _spaced(d, (60, 116), cn, _font(F_REG, 34), INK, tracking=10)
 
 
-def _render_img1(cfg, prod, out, safe=False, tone=None, ting=False):
-    # tone（2026-11-03 配文入口「白字」复制蓝底）：None=本家蓝底原样；
-    # 'blue'=蓝底白字·微改版（深蓝胶囊，2026-11-03 用户令「微改不要跟本家同款」）；
-    # 'purple'=紫底白字。tone 模式下胶囊允许比机身宽（用户令：字别跟机图一样大）——
-    # 短句胶囊按最小宽 520px 放大字号（上限 78 号），窄机身机型胶囊明显宽出机身。
-    _tone_purple = (str(tone or "").lower().startswith("p") or "紫" in str(tone or ""))
-    _tone_on = bool(str(tone or "").strip())
-    if _tone_purple:
-        _pill_fill = (124, 58, 237, 242)
-        _accent = PURPLE
-    elif _tone_on:
-        _pill_fill = (29, 78, 216, 242)
-        _accent = (29, 78, 216)
-    else:
-        _pill_fill = (46, 107, 230, 242)
-        _accent = BLUE
+def _render_img1(cfg, prod, out, safe=False):
+    # （2026-12-09 用户令「生图只有宝」：白字 tone/ting 变体链删除，只剩本家蓝底）
+    _pill_fill = (46, 107, 230, 242)
+    _accent = BLUE
     # 2026-12-02 用户令「选的图是什么样的你就弄出什么样子的，不要改图」+「科科的
     # 都不需要那个阴影」：撤掉 2026-11-24 的白机三件套（纸感白底/真投影/局部增强）。
     # 底=纯白，机图只做裁边+缩放落位，不加影子、不做增强——长什么样完全由选的
@@ -554,7 +533,7 @@ def _render_img1(cfg, prod, out, safe=False, tone=None, ting=False):
     d = ImageDraw.Draw(C)
     # 左上角品牌 logo（2026-11-13 用户令「左上角海尔品牌就加海尔的logo」）：
     # 海尔/卡萨帝/统帅一律贴 logo 图（本家蓝底也贴），其他品牌退回原文字
-    _lw = _paste_logo(d, C, cfg, (60, 88), white=False, h=38, ting=ting)
+    _lw = _paste_logo(d, C, cfg, (60, 88), white=False, h=38)
     if _lw <= 0:
         _spaced(d, (60, 88), cfg.get("brand_en", "HAIER"), _font(F_LIGHT, 30), INK, tracking=14)
     # logo 下面加型号（2026-11-13 用户令）；系列字与胶囊重复，主图只放型号。
@@ -619,9 +598,6 @@ def _render_img1(cfg, prod, out, safe=False, tone=None, ting=False):
     # 上限 78→100；胶囊比机器宽没关系，超画布安全宽自动逐档缩字（最低 34）保底
     # 不切边（右上竞品那种字被裁掉的不行）。
     f1, f2 = _font(F_BOLD, 80 if safe else 96), _font(F_BOLD, 66 if safe else 80)
-    if _tone_on:
-        # 2026-11-04 用户令：婷首图字和色块别全把机器盖住（同比放大一档）
-        f1, f2 = _font(F_BOLD, 56 if safe else 60), _font(F_BOLD, 46 if safe else 50)
     def _ph(f):
         a, dsc = f.getmetrics()
         return a + dsc + 40
@@ -641,13 +617,6 @@ def _render_img1(cfg, prod, out, safe=False, tone=None, ting=False):
     # 白字模式：字撑满机图宽（2026-11-04 14:31 用户令「字跟图一样大小」，方块贴字）——
     # 每行字号按机图实际渲染宽反推放大（字宽≈机图宽-左右内边距，上限 78），
     # 方块只包住字（小内边距），所以方块自然跟机图一样宽。
-    _tone_w = 0
-    if _tone_on:
-        try:
-            _tone_w = int(_pw * (h_act / float(_ph)))
-        except Exception:
-            _tone_w = 620
-        _tone_w = max(300, _tone_w)
     _line_fonts = []
     for i, s_ in enumerate(lines):
         _f = f1 if i == 0 else f2
@@ -657,26 +626,13 @@ def _render_img1(cfg, prod, out, safe=False, tone=None, ting=False):
                 _f = _font(F_BOLD, getattr(_f, "size", 36) - 4)
         except Exception:
             pass
-        if _tone_w:
-            _base = getattr(_f, "size", 36)
-            try:
-                _twv = _tw(od, s_, _f)
-                _sz = min(100, max(30, int(_base * (_tone_w - 32) / float(_twv))))
-            except Exception:
-                _sz = _base
-            _f = _font(F_BOLD, _sz)
         _line_fonts.append(_f)
     y0 = 420
     total_h = sum(_ph(_f) for _f in _line_fonts) + 18 * (len(lines) - 1)
     if centered:
         y0 = int(bottom - h_act / 2 - total_h / 2)
     for i, s_ in enumerate(lines):
-        if _tone_on:
-            # 2026-11-04 用户令：方块贴字（小内边距），字已按机图宽放大，方块自然等宽
-            h = _pill_center(od, 540, y0, s_, _line_fonts[i], pad_x=16, pad_y=10,
-                             fill=_pill_fill, radius=0)
-        else:
-            h = _pill_center(od, 540, y0, s_, _line_fonts[i], pad_x=34, fill=_pill_fill)
+        h = _pill_center(od, 540, y0, s_, _line_fonts[i], pad_x=34, fill=_pill_fill)
         y0 += h + 18
     C = Image.alpha_composite(C.convert("RGBA"), ov).convert("RGB")
     # 2026-11-28 用户令「所有的首图都不要这些」：首图底部 features_line 卖点行删除
@@ -1253,36 +1209,6 @@ def _render_img4(cfg, out, prod=None, safe=False):
     wm_paper.stamp_save(C, out, 95)
 
 
-# ---------------- 白字 tone 专用②③④（2026-11-03 用户令：白字功能里的蓝底跟紫底
-# 三张全部重新设计，蓝≠紫≠本家蓝底；数据同源 params_rows/points/sizeimg，只换设计。
-# 本家蓝底 _render_img2/3/4 一个字不动） ----------------
-
-def _wv_ac(tone):
-    """白字 tone 配色：purple=紫系，否则蓝系（深蓝）。"""
-    if str(tone or "").lower().startswith("p") or "紫" in str(tone or ""):
-        return {"ac": PURPLE, "deep": (91, 33, 182), "tint": (243, 236, 255),
-                "tint2": (250, 247, 255), "banner": (124, 58, 237)}
-    return {"ac": (29, 78, 216), "deep": (30, 58, 138), "tint": (233, 242, 255),
-            "tint2": (242, 247, 255), "banner": (29, 78, 216)}
-
-
-def _wv_fit(d, s, fam, size, maxw, minsz=20):
-    """字号自适应：超宽就缩，保底 minsz。"""
-    f = _font(fam, size)
-    while size > minsz and _tw(d, s, f) > maxw:
-        size -= 2
-        f = _font(fam, size)
-    return f
-
-
-def _wv_pill_r(d, xr, y, s, f, A, h=44, pad=16):
-    """右对齐圆角胶囊（白字专用配色）。"""
-    w = _tw(d, s, f) + pad * 2
-    d.rounded_rectangle([xr - w, y, xr, y + h], radius=h // 2, fill=A["tint"])
-    d.text((xr - w + pad, y + h // 2), s, font=f, fill=A["deep"], anchor="lm")
-    return w
-
-
 def _wv_fix_rows(rows):
     """白字专用：抓取链的 params_rows 是错位配对（真身是 k1,':v1',v1,k2,':v2'…
     平铺两两成对），本家蓝底行式排版看不出来，白字大值版式一眼假。
@@ -1299,293 +1225,6 @@ def _wv_fix_rows(rows):
                 seen.add(k)
                 out.append((k, v))
     return out or list(rows or [])
-
-
-def _wv_img2(cfg, prod, out, tone, ting=False):
-    """白字·蓝底 ②参数：顶部深蓝横幅 + 2×3 参数大数字卡片网格（跟本家行式完全两样）。"""
-    A = _wv_ac(tone)
-    C = wm_paper.white_bg_wm(1080, 1080, "blue")   # 烘底水印：水印只进底色，机器/字后铺盖住
-    d = ImageDraw.Draw(C)
-    d.rectangle([0, 0, 1080, 148], fill=A["banner"])
-    _lw2 = _paste_logo(d, C, cfg, (60, 74), white=True, h=36, max_w=180, ting=ting)
-    if _lw2 > 0:
-        d.text((60 + _lw2 + 28, 74), "核 心 参 数", font=_font(F_BOLD, 44), fill=(255, 255, 255), anchor="lm")
-    else:
-        d.text((64, 74), "核 心 参 数", font=_font(F_BOLD, 44), fill=(255, 255, 255), anchor="lm")
-        d.text((1016, 74), (cfg.get("brand") or "") + (cfg.get("cat") or ""),
-               font=_font(F_LIGHT, 22), fill=(226, 236, 255), anchor="rm")
-    rows = _curate_param_rows(_wv_fix_rows(cfg.get("params_rows")), 6)
-    x0, cw, ch, gx, gy, y0 = 60, 470, 206, 20, 18, 188
-    for i, (k, v) in enumerate(rows):
-        r, c = divmod(i, 2)
-        x = x0 + c * (cw + gx)
-        y = y0 + r * (ch + gy)
-        d.rounded_rectangle([x, y, x + cw, y + ch], radius=18, fill=A["tint"])
-        d.rounded_rectangle([x, y, x + 8, y + ch], radius=4, fill=A["ac"])
-        d.text((x + 34, y + 46), k, font=_font(F_LIGHT, 24), fill=(110, 118, 130), anchor="lm")
-        vf = _wv_fit(d, v, F_BOLD, 46, cw - 68)
-        d.text((x + 34, y + 132), v, font=vf, fill=A["deep"], anchor="lm")
-    yb = y0 + 3 * ch + 2 * gy + 36
-    d.text((60, yb + 26), cfg.get("size_label") or "尺寸（宽×高×深）",
-           font=_font(F_LIGHT, 26), fill=(110, 118, 130), anchor="lm")
-    sp = cfg.get("size_pills") or []
-    _fp = _font(F_REG, 23)
-    if len(sp) >= 2:
-        w2 = _wv_pill_r(d, 1020, yb, sp[1], _fp, A)
-        _wv_pill_r(d, 1020 - w2 - 12, yb, sp[0], _fp, A)
-    elif len(sp) == 1:
-        _wv_pill_r(d, 1020, yb, sp[0], _fp, A)
-    else:
-        _wv_pill_r(d, 1020, yb, "以实物为准", _fp, A)
-    d.rectangle([60, yb + 78, 1020, yb + 79], fill=A["tint"])
-    wm_paper.stamp_save(C, out, 95)
-
-
-def _wv_img3(cfg, points, out, tone, ting=False):
-    """白字·蓝底 ③卖点：标题「为什么选它」+ 圆徽章行 + 隔行浅蓝斑马条。"""
-    A = _wv_ac(tone)
-    C = wm_paper.white_bg_wm(1080, 1080, "blue")   # 烘底水印：水印只进底色，机器/字后铺盖住
-    d = ImageDraw.Draw(C)
-    _lw3 = _paste_logo(d, C, cfg, (62, 52), white=False, h=30, max_w=150, ting=ting)
-    d.text((64, 116), "为什么选它", font=_font(F_BOLD, 46), fill=INK, anchor="lm")
-    d.rounded_rectangle([64, 160, 184, 166], 3, fill=A["ac"])
-    d.text((1016, 128), "W H Y   U S", font=_serif(20, False), fill=A["ac"], anchor="rm")
-    pts = _v8_points(points, _wv_fix_rows(cfg.get("params_rows")))
-    y0, y1 = 208, 986
-    m = max(1, len(pts))
-    rh = (y1 - y0) / float(m)
-    for i, t in enumerate(pts or []):
-        if "：" in t or ":" in t:
-            k, _, v = t.replace("：", ":").partition(":")
-            main, sub = v.strip(), k.strip()
-        else:
-            seg = t.replace("，", "\x01").replace(",", "\x01").split("\x01")
-            main, sub = seg[0].strip(), (seg[1].strip() if len(seg) > 1 else "")
-        yy = y0 + rh * (i + 0.5)
-        if i % 2 == 0:
-            d.rounded_rectangle([48, yy - rh / 2 + 6, 1032, yy + rh / 2 - 6], radius=16, fill=A["tint2"])
-        d.ellipse([92, yy - 27, 146, yy + 27], fill=A["ac"])
-        d.text((119, yy), "%d" % (i + 1), font=_font(F_BOLD, 26), fill=(255, 255, 255), anchor="mm")
-        ff = _wv_fit(d, main, F_BOLD, 36, 1080 - 190 - 120)
-        d.text((176, yy - 16), main, font=ff, fill=INK, anchor="lm")
-        if sub:
-            d.text((176, yy + 26), sub, font=_font(F_REG, 20), fill=(130, 138, 150), anchor="lm")
-    d.text((64, 1020), cfg.get("model") or "", font=_font(F_REG, 20), fill=(190, 196, 204), anchor="lm")
-    wm_paper.stamp_save(C, out, 95)
-
-
-def _wv_img4(cfg, prod, out, tone, ting=False):
-    """白字·蓝底 ④尺寸：顶部深蓝横幅 + 官方线稿 + 底部宽/高/深三颗胶囊。"""
-    A = _wv_ac(tone)
-    C = wm_paper.white_bg_wm(1080, 1080, "blue")   # 烘底水印：水印只进底色，机器/字后铺盖住
-    d = ImageDraw.Draw(C)
-    d.rectangle([0, 0, 1080, 118], fill=A["banner"])
-    _paste_logo(d, C, cfg, (60, 59), white=True, h=34, max_w=170, ting=ting)
-    d.text((540, 59), "产 品 尺 寸", font=_font(F_BOLD, 40), fill=(255, 255, 255), anchor="mm")
-    sp = cfg.get("size_pills") or []
-    nums = re.findall(r"\d+", " ".join(sp))
-    simg = None
-    if cfg.get("sizeimg"):
-        try:
-            simg = _rescue_prod(_autocrop_white(_flat_white(Image.open(cfg["sizeimg"])), margin=6), None)
-        except Exception:
-            simg = None
-    if simg is not None:
-        w, h = simg.size
-        sc = min(840.0 / w, 560.0 / h)
-        im2 = simg.resize((max(1, int(w * sc)), max(1, int(h * sc))), Image.LANCZOS)
-        im2 = im2.filter(ImageFilter.UnsharpMask(radius=2, percent=60, threshold=2))
-        if len(nums) >= 3:
-            try:
-                im3 = _label_size_drawing(im2, int(nums[0]), int(nums[1]), int(nums[2]))
-                if im3.size != im2.size:
-                    sc3 = min(840.0 / im3.size[0], 560.0 / im3.size[1])
-                    im2 = im3.resize((max(1, int(im3.size[0] * sc3)), max(1, int(im3.size[1] * sc3))), Image.LANCZOS)
-                else:
-                    im2 = im3
-            except Exception:
-                pass
-        C.paste(im2, (int(540 - im2.size[0] / 2), 158 + max(0, int((560 - im2.size[1]) / 2))))
-    else:
-        sk = _sketch_rgba(prod, color=(28, 30, 34)) if prod else None
-        if sk is not None:
-            sc4 = min(840.0 / max(1, sk.width), 560.0 / max(1, sk.height))
-            sk = sk.resize((max(1, int(sk.width * sc4)), max(1, int(sk.height * sc4))), Image.LANCZOS)
-            C.paste(sk, (int(540 - sk.size[0] / 2), 158 + max(0, int((560 - sk.size[1]) / 2))), sk)
-    dims = cfg.get("dims") or ([int(n) for n in nums[:3]] if len(nums) >= 3 else None)
-    if dims and all(dims):   # 铁律：宽高深胶囊每个型号都印（2026-11-25 用户二次令）
-        labels = ["宽 %d mm" % dims[0], "高 %d mm" % dims[1], "深 %d mm" % dims[2]]
-    else:
-        # 2026-12-04 用户铁律：部分三围也照印（CS34B2U1：只有 760×450，高以实物为准）
-        _dp4 = cfg.get("dims_partial")
-        if _dp4 and any(_dp4):
-            labels = ["%s %d mm" % (lb, v) if v else "%s 以实物为准" % lb
-                      for lb, v in (("宽", _dp4[0]), ("高", _dp4[1]), ("深", _dp4[2]))]
-        else:
-            labels = None
-    if labels:
-        fp = _font(F_BOLD, 30)
-        ws = [_tw(d, s, fp) + 80 for s in labels]
-        total = sum(ws) + 2 * 24
-        x = 540 - total / 2
-        for s_, w_ in zip(labels, ws):
-            d.rounded_rectangle([x, 790, x + w_, 790 + 64], radius=32, fill=A["tint"])
-            d.text((x + w_ / 2, 790 + 32), s_, font=fp, fill=A["deep"], anchor="mm")
-            x += w_ + 24
-        d.text((540, 918), "%s  %s" % (cfg.get("brand", ""), cfg.get("model", "")),
-               font=_font(F_BOLD, 28), fill=INK, anchor="mm")
-        d.text((540, 966), "实际尺寸以实物为准", font=_font(F_REG, 22), fill=(170, 177, 188), anchor="mm")
-    else:
-        d.text((540, 840), "%s  %s" % (cfg.get("brand", ""), cfg.get("model", "")),
-               font=_font(F_BOLD, 28), fill=INK, anchor="mm")
-        d.text((540, 894), "外形尺寸以实物为准 · 可咨询客服获取详细规格",
-               font=_font(F_REG, 23), fill=(130, 138, 150), anchor="mm")
-    wm_paper.stamp_save(C, out, 95)
-
-
-def _wp_img2(cfg, prod, out, tone, ting=False):
-    """白字·紫底 ②参数：左机图 + 右侧点线参数（值紫粗右对齐），编辑目录风。"""
-    A = _wv_ac(tone)
-    C = wm_paper.white_bg_wm(1080, 1080, "blue")   # 烘底水印：水印只进底色，机器/字后铺盖住
-    d = ImageDraw.Draw(C)
-    _paste_logo(d, C, cfg, (62, 60), white=False, h=30, max_w=150, ting=ting)
-    d.text((64, 116), "核 心 参 数", font=_font(F_BOLD, 42), fill=INK, anchor="lm")
-    d.rounded_rectangle([64, 158, 154, 164], 3, fill=A["ac"])
-    d.text((1016, 118), "S P E C S", font=_serif(18, False), fill=A["ac"], anchor="rm")
-    # 2026-12-02：贴图喂原始图走 load_cut（同 img1，阈值抠图不碰机器像素）
-    prod2 = _crop_prod(prod)
-    _prod_raw3 = prod
-    try:
-        _pw3, _ph3 = prod2.size
-        h3 = _ph3 * min(520.0 / _ph3, 380.0 / _pw3)
-    except Exception:
-        h3 = 520.0
-    bottom3, _ = _place(h3, 880, top_min=240)
-    d.ellipse([250 - 160, bottom3 - 24, 250 + 160, bottom3 + 6], fill=A["tint"])
-    _paste_product(C, _prod_raw3, 250, bottom3, 520, max_w=380)
-    rows = _curate_param_rows(_wv_fix_rows(cfg.get("params_rows")), 6)
-    x0, x1, y0, rh = 470, 1020, 208, 84
-    for i, (k, v) in enumerate(rows):
-        y = y0 + i * rh
-        d.text((x0, y), k, font=_font(F_LIGHT, 26), fill=(110, 118, 130), anchor="lm")
-        vf = _wv_fit(d, v, F_BOLD, 30, 270)
-        d.text((x1, y), v, font=vf, fill=A["deep"], anchor="rm")
-        d.line([x0, y + 46, x1, y + 46], fill=A["tint"], width=2)
-        d.ellipse([x0 - 4, y + 42, x0 + 4, y + 50], fill=A["ac"])
-        d.ellipse([x1 - 4, y + 42, x1 + 4, y + 50], fill=A["ac"])
-    d.text((64, 952), cfg.get("size_label") or "尺寸（宽×高×深）",
-           font=_font(F_LIGHT, 26), fill=(110, 118, 130), anchor="lm")
-    sp = cfg.get("size_pills") or []
-    _fp = _font(F_REG, 23)
-    if len(sp) >= 2:
-        w2 = _wv_pill_r(d, 1020, 936, sp[1], _fp, A)
-        _wv_pill_r(d, 1020 - w2 - 12, 936, sp[0], _fp, A)
-    elif len(sp) == 1:
-        _wv_pill_r(d, 1020, 936, sp[0], _fp, A)
-    else:
-        _wv_pill_r(d, 1020, 936, "以实物为准", _fp, A)
-    wm_paper.stamp_save(C, out, 95)
-
-
-def _wp_img3(cfg, points, out, tone, ting=False):
-    """白字·紫底 ③卖点：标题居中 + 2×3 浅紫 chip 卡（顶紫条+衬线序号）。"""
-    A = _wv_ac(tone)
-    C = wm_paper.white_bg_wm(1080, 1080, "blue")   # 烘底水印：水印只进底色，机器/字后铺盖住
-    d = ImageDraw.Draw(C)
-    _paste_logo(d, C, cfg, (62, 108), white=False, h=32, max_w=160, ting=ting)
-    d.text((540, 108), "核 心 卖 点", font=_font(F_BOLD, 44), fill=INK, anchor="mm")
-    d.rounded_rectangle([480, 152, 600, 158], 3, fill=A["ac"])
-    pts = (_v8_points(points, cfg.get("params_rows")) or [])[:6]
-    x0, cw, chh, gx, gy, y0 = 60, 470, 232, 20, 18, 200
-    for i, t in enumerate(pts):
-        r, c = divmod(i, 2)
-        x = x0 + c * (cw + gx)
-        y = y0 + r * (chh + gy)
-        d.rounded_rectangle([x, y, x + cw, y + chh], radius=20, fill=A["tint2"])
-        d.rounded_rectangle([x, y, x + cw, y + 8], radius=4, fill=A["ac"])
-        d.text((x + 30, y + 56), "%02d" % (i + 1), font=_serif(30), fill=A["ac"], anchor="lm")
-        if "：" in t or ":" in t:
-            k, _, v = t.replace("：", ":").partition(":")
-            main, sub = v.strip(), k.strip()
-        else:
-            seg = t.replace("，", "\x01").replace(",", "\x01").split("\x01")
-            main, sub = seg[0].strip(), (seg[1].strip() if len(seg) > 1 else "")
-        mf = _wv_fit(d, main, F_BOLD, 32, cw - 60)
-        d.text((x + 30, y + 122), main, font=mf, fill=INK, anchor="lm")
-        if sub:
-            d.text((x + 30, y + 172), sub, font=_font(F_REG, 19), fill=(130, 138, 150), anchor="lm")
-    d.text((540, 1004), cfg.get("model") or "", font=_font(F_REG, 20), fill=(190, 196, 204), anchor="mm")
-    wm_paper.stamp_save(C, out, 95)
-
-
-def _wp_img4(cfg, prod, out, tone, ting=False):
-    """白字·紫底 ④尺寸：标题居中 + 线稿 + 底部宽/高/深三张浅紫数字大卡。"""
-    A = _wv_ac(tone)
-    C = wm_paper.white_bg_wm(1080, 1080, "blue")   # 烘底水印：水印只进底色，机器/字后铺盖住
-    d = ImageDraw.Draw(C)
-    _paste_logo(d, C, cfg, (62, 100), white=False, h=32, max_w=160, ting=ting)
-    d.text((540, 100), "产 品 尺 寸", font=_font(F_BOLD, 44), fill=INK, anchor="mm")
-    d.rounded_rectangle([490, 144, 590, 150], 3, fill=A["ac"])
-    sp = cfg.get("size_pills") or []
-    nums = re.findall(r"\d+", " ".join(sp))
-    simg = None
-    if cfg.get("sizeimg"):
-        try:
-            simg = _rescue_prod(_autocrop_white(_flat_white(Image.open(cfg["sizeimg"])), margin=6), None)
-        except Exception:
-            simg = None
-    if simg is not None:
-        w, h = simg.size
-        sc = min(840.0 / w, 520.0 / h)
-        im2 = simg.resize((max(1, int(w * sc)), max(1, int(h * sc))), Image.LANCZOS)
-        im2 = im2.filter(ImageFilter.UnsharpMask(radius=2, percent=60, threshold=2))
-        if len(nums) >= 3:
-            try:
-                im3 = _label_size_drawing(im2, int(nums[0]), int(nums[1]), int(nums[2]))
-                if im3.size != im2.size:
-                    sc3 = min(840.0 / im3.size[0], 520.0 / im3.size[1])
-                    im2 = im3.resize((max(1, int(im3.size[0] * sc3)), max(1, int(im3.size[1] * sc3))), Image.LANCZOS)
-                else:
-                    im2 = im3
-            except Exception:
-                pass
-        C.paste(im2, (int(540 - im2.size[0] / 2), 180 + max(0, int((520 - im2.size[1]) / 2))))
-    else:
-        sk = _sketch_rgba(prod, color=(28, 30, 34)) if prod else None
-        if sk is not None:
-            sc4 = min(840.0 / max(1, sk.width), 520.0 / max(1, sk.height))
-            sk = sk.resize((max(1, int(sk.width * sc4)), max(1, int(sk.height * sc4))), Image.LANCZOS)
-            C.paste(sk, (int(540 - sk.size[0] / 2), 180 + max(0, int((520 - sk.size[1]) / 2))), sk)
-    dims = cfg.get("dims") or ([int(n) for n in nums[:3]] if len(nums) >= 3 else None)
-    # 2026-12-04 用户铁律「每个型号的尺寸图都要有宽高深」：三格永远渲染，
-    # 缺位格印「以实物为准」（CS34B2U1 实锤：官方只有 760×450，高没发布）
-    _dp3 = cfg.get("dims_partial")
-    if not (dims and all(dims)) and _dp3 and any(_dp3):
-        dims = ["%d" % v if v else "以实物为准" for v in _dp3]
-    if dims and all(dims):
-        cards = [("宽", "%d" % dims[0] if not isinstance(dims[0], str) else dims[0]),
-                 ("高", "%d" % dims[1] if not isinstance(dims[1], str) else dims[1]),
-                 ("深", "%d" % dims[2] if not isinstance(dims[2], str) else dims[2])]
-        x0, cw2, gx = 75, 290, 25
-        for i, (lb, vv) in enumerate(cards):
-            _is_num = vv != "以实物为准"
-            x = x0 + i * (cw2 + gx)
-            d.rounded_rectangle([x, 736, x + cw2, 736 + 170], radius=18, fill=A["tint2"])
-            d.rounded_rectangle([x, 736, x + cw2, 736 + 8], radius=4, fill=A["ac"])
-            d.text((x + cw2 / 2, 736 + 52), lb, font=_font(F_LIGHT, 26), fill=(130, 138, 150), anchor="mm")
-            d.text((x + cw2 / 2, 736 + 118), vv,
-                   font=_font(F_BOLD, 54) if _is_num else _font(F_REG, 30),
-                   fill=A["deep"] if _is_num else (150, 156, 168), anchor="mm")
-        d.text((x0 + 3 * cw2 + 2 * gx - 14, 736 + 154), "mm" if any(v != "以实物为准" for _, v in cards) else "",
-               font=_font(F_REG, 20), fill=(170, 177, 188), anchor="rm")
-        d.text((540, 962), "%s  %s" % (cfg.get("brand", ""), cfg.get("model", "")),
-               font=_font(F_BOLD, 28), fill=INK, anchor="mm")
-    else:
-        d.text((540, 790), "%s  %s" % (cfg.get("brand", ""), cfg.get("model", "")),
-               font=_font(F_BOLD, 28), fill=INK, anchor="mm")
-        d.text((540, 844), "外形尺寸以实物为准 · 可咨询客服获取详细规格",
-               font=_font(F_REG, 23), fill=(130, 138, 150), anchor="mm")
-    wm_paper.stamp_save(C, out, 95)
 
 
 # ---------------- 数据组装（参数/机图走现有抓取链） ----------------
@@ -2253,801 +1892,6 @@ def _glm_params(model, log=None):
     if log and out:
         log("联网搜参（glm-4.5-flash web_search）：%d 条" % len(out))
     return out[:12]
-
-
-def _r2_pull(model, log=None):
-    """2026-11-11 用户令「不应该是去 R2 拿图嘛，怎么又去爬虫了」：蓝底取图**先问云端 R2
-    官网图库**（worker GET /kitidx + /kitimg2），命中就直接落 kitset/<型号>/<相对路径>
-    并返回本地绝对路径列表，调用方据此跳过官网/欣盛爬虫。
-    本地已有同名图（>1KB）不再重复下载；云端没这型号 / 查询失败 → 返回 [] 照旧爬。"""
-    try:
-        import cloud as _cl
-    except Exception:
-        return []
-    try:
-        nm = norm_model(model) or re.sub(r"\s+", "", str(model or ""))
-        md = model_dir(model)
-    except Exception:
-        return []
-    try:
-        keys, err = _cl.kit_list_cloud(nm)
-    except Exception as e:
-        keys, err = None, str(e)
-    if keys is None:
-        if log:
-            log("云端图库查询失败（%s），照常爬取" % err)
-        return []
-    if not keys:
-        if log:
-            log("云端图库没有这个型号，照常爬取")
-        return []
-    out = []
-    for rel in keys[:48]:
-        rel = str(rel).replace("\\", "/").strip().lstrip("/")
-        parts = [p for p in rel.split("/") if p]
-        if not parts or any(p in (".", "..") for p in parts):
-            continue
-        fp = os.path.join(md, *parts)
-        try:
-            if os.path.isfile(fp) and os.path.getsize(fp) > 1024:
-                out.append(fp)
-                continue
-        except Exception:
-            pass
-        try:
-            raw, _e = _cl.kit_fetch_cloud(nm + "/" + rel)
-        except Exception:
-            raw = None
-        if not raw or len(raw) < 512:
-            continue
-        try:
-            os.makedirs(os.path.dirname(fp), exist_ok=True)
-            with io.open(fp, "wb") as f:
-                f.write(raw)
-            out.append(fp)
-        except Exception:
-            pass
-    if out and log:
-        log("云端 R2 图库命中 %d 张，直接取用（不爬官网/欣盛）" % len(out))
-    return out
-
-
-# ---------------- 婷专用老链（2026-11-23 用户令「宝是宝婷是婷」分家） ----------------
-# 以下两函数为 v3.0.87 原版行为（pubwork 爬虫→R2→官网→欣盛→中关村→必应→GLM），
-# 仅婷套图（white_hero）/婷宝版配文相关链路使用；宝套图/宝三文案走新版（官网→说明书两层）。
-
-def _gather_info_legacy(model, log, force=0):
-
-    """pubwork 爬虫 → 官网三站 → 欣盛，三路凑 props/brand/title/price/url。
-
-    返回 (info, data imgs_urls)；info 至少含 model/brand/title/props。"""
-
-    info = None
-
-    try:
-
-        import pubwork
-
-        # kitset 权威副本优先（2026-10-29 聚光独立体系）：蓝底上次抓的真参数在自己家
-
-        info = load_kinfo(model) or pubwork.load_info(model)
-
-        # 2026-11-19 型号自报闸门：历史缓存可能存着串页脏数据（BCD-335WLDPGU1 缓存成
-
-        # BCD-342WLLFDEDW9U1 实锤），页面标型号对不上 → 弃缓存重抓，绝不拿别家机器出图
-
-        _mm = pubwork._model_mismatch(info, model)
-
-        if _mm:
-
-            if log:
-
-                log("缓存参数型号对不上（页面标 %s ≠ 请求 %s），弃缓存重抓" % (_mm, model))
-
-            info = None
-
-        if not info or not (info.get("props") or []):
-
-            info = pubwork.work(model, prog=lambda p, m: (log(m) if log else None))
-
-    except Exception as e:
-
-        if log:
-
-            log("pubwork 未命中（%s）" % e)
-
-        info = None
-
-    imgs = []
-
-    data = None
-
-    xs = None
-
-    # 2026-11-11 用户令「不应该是去 R2 拿图嘛，怎么又去爬虫了」：先取云端 R2 图库
-
-    _r2 = _r2_pull(model, log)
-
-    if _r2:
-
-        for _p in _r2:
-
-            _par = os.path.basename(os.path.dirname(_p))
-
-            imgs.append((_p, _par if _par in _SRC_TAG_DIRS else "其他"))
-
-    # 2026-11-16 用户令「所有的都抓取放到 R2 里面」：以前是「R2 有图 + 参数够」就整体不爬，
-
-    # 官网/欣盛/中关村三源各只有一部分图，尺寸线稿这种只在详情长图里的永远补不上。
-
-    # 改成按来源目录独立判断——哪个来源目录里一张图都没有就去补那个来源，
-
-    # 每个来源只补一次（抓过即跳过），既不重复爬也不留空档。
-
-    _mdir_src = model_dir(model)
-
-
-
-    def _src_has(_sub):
-
-        _p = os.path.join(_mdir_src, _sub)
-
-        try:
-
-            return os.path.isdir(_p) and any(
-
-                f.lower().endswith((".jpg", ".jpeg", ".png", ".webp")) for f in os.listdir(_p))
-
-        except Exception:
-
-            return False
-
-
-
-    _miss_gw = not _src_has("官网")
-
-    _miss_xs = not _src_has("欣盛")
-
-    _miss_zol = not _src_has("中关村")
-
-    _low_props = len((info or {}).get("props") or []) < 5
-
-    # 2026-11-24 用户令「官网的文件夹就是放官网抓取的」：force=1 官网层强制重抓
-    #（官网/ 目录可能是旧链错位图，_src_has 只看「有图」会误判已抓）。
-    if _miss_gw or _low_props or force:
-
-        try:
-
-            data = fetch_official(model, log, need_imgs=True)   # need_imgs：参数库命中也要抓官网图
-
-        except Exception:
-
-            data = None
-
-    if _miss_xs or _low_props:
-
-        try:
-
-            xs = fetch_xinsheng(model, log)
-
-        except Exception:
-
-            xs = None
-
-    for src, _tag in ((data, "官网"), (xs, "欣盛")):
-
-        if src and src.get("imgs"):
-
-            # 2026-10-31 用户令：下载的图按来源分文件夹——候选带来源标签，
-
-            # _pick_prod 落盘时进 官网\ / 欣盛\ 子目录
-
-            imgs.extend([(u, _tag) for u in src["imgs"] if u])
-
-    if imgs:
-
-        # 大图变体优先（_1200 > 其他 > _600）：透明底机图锁定不比面积，先到先得，
-
-        # 600px 小图先到会顶掉 1200px 大图导致成图发糊（2026-10-22 XQS100 用户实锤）
-
-        imgs = sorted(imgs, key=lambda it: 0 if "_1200" in it[0] else (2 if "_600" in it[0] else 1))
-
-    if not info:
-
-        info = {}
-
-    if not (info.get("props") or []):
-
-        props = []
-
-        for src in (data, xs):
-
-            for _g, kv in ((src or {}).get("groups") or []):
-
-                for k, v in (kv or []):
-
-                    if str(k) and str(v) and (str(k), str(v)) not in props:
-
-                        props.append((str(k), str(v)))
-
-        if props:
-
-            info["props"] = props
-
-    # 官网参数并集（2026-10-28 用户令）：pubwork/欣盛先到的 props 常缺「尺寸」键
-
-    # （EB100Z35Pro2 官网明摆着 尺寸(宽*高*深)mm=550*1030*570 却没进 props 实锤）——
-
-    # 官网命中的键追加到 props 尾部、不动已有顺序；_parse_dims 按键名找尺寸，补上即出真尺寸
-
-    if (data or {}).get("groups") and info.get("props") is not None:
-
-        _have = {str(k).strip() for k, _ in (info.get("props") or [])}
-
-        for _g, kv in (data.get("groups") or []):
-
-            for k, v in (kv or []):
-
-                ks, vs = str(k).strip(), str(v).strip()
-
-                if ks and vs and ks not in _have:
-
-                    info["props"].append((ks, vs))
-
-                    _have.add(ks)
-
-    # 全网搜参兜底（2026-10-29 用户令）：pubwork/官网/欣盛/中关村全空时（渠道机实锤），
-
-    # 必应搜型号从结果页正文抠参数。已有键不覆盖；凑不满 5 条才算「参数残缺」才触发。
-
-    # 负缓存（2026-10-29 用户令「反复跑完没有就提示没有」）：试过没有的 2 天内不再跑（重出会清掉重试）。
-
-    _mdir = model_dir(model)
-
-    # 中关村全量参数源（2026-10-29 LTD-575WDS9U1 实锤：leader 官网 WAF 拦 IP 403、
-
-    # pubwork/欣盛 0 参数、必应 0 结果，ZOL 却有 23 条全参数）——必应之前先问 ZOL，
-
-    # 图也并进候选。负缓存键 zol_params 与 _ensure_dims 的 zol_dims（尺寸专用）分开。
-
-    # 2026-11-16 用户令「所有的都抓取放到 R2 里面」：中关村从「参数 <5 条才兜底」
-
-    # 改成「缺中关村图也要抓」（_miss_zol 由上面分源判断给出），图并进候选、参数照旧补缺。
-
-    if (_miss_zol or len(info.get("props") or []) < 5) and not _neg_get(_mdir, "zol_params"):
-
-        try:
-
-            _zi, _zp = _zol_data(model, (info.get("brand") or ""), log)
-
-            if _zi:
-
-                imgs.extend([(u, "中关村") for u in _zi if u])
-
-            if _zp:
-
-                _have = {str(k).strip() for k, _v in (info.get("props") or [])}
-
-                for k, v in _zp:
-
-                    if str(k).strip() not in _have:
-
-                        info.setdefault("props", []).append((str(k), str(v)))
-
-                if log:
-
-                    log("中关村补全参数：%d 条（合计 %d 条）" % (len(_zp), len(info.get("props") or [])))
-
-            if not _zp:
-
-                _neg_set(_mdir, "zol_params")
-
-                if log:
-
-                    log("中关村没有参数（已记住，7 天内不再重复找）")
-
-        except Exception as e:
-
-            if log:
-
-                log("中关村补参失败：%r" % (e,))
-
-    # 电子说明书/欣盛图参兜底（2026-11-21 用户令，与 copywriter 同源）：中关村/必应/GLM
-
-    # 对渠道机全落空时，先问海尔电子说明书（纯接口秒级），再欣盛详情长图视觉读参。
-
-    # 只补缺键不覆盖；各自负缓存，试过没有 7 天内不再跑（重出清负缓存即重试）。
-
-    if len(info.get("props") or []) < 5 and not _neg_get(_mdir, "hzy_params"):
-
-        try:
-
-            _hp = _hzy_params(model, log)
-
-            if _hp:
-
-                _have = {str(k).strip() for k, _v in (info.get("props") or [])}
-
-                for k, v in _hp:
-
-                    if str(k).strip() not in _have:
-
-                        info.setdefault("props", []).append((str(k), str(v)))
-
-                if log:
-
-                    log("电子说明书补参：%d 条（合计 %d 条）" % (len(_hp), len(info.get("props") or [])))
-
-            else:
-
-                _neg_set(_mdir, "hzy_params")
-
-                if log:
-
-                    log("电子说明书没有参数（已记住，7 天内不再重复找）")
-
-        except Exception as e:
-
-            if log:
-
-                log("电子说明书补参失败：%r" % (e,))
-
-    if len(info.get("props") or []) < 5 and not _neg_get(_mdir, "xs_img_params"):
-
-        try:
-
-            if xs is None:
-
-                xs = fetch_xinsheng(model, log)
-
-            _xp = _xs_img_params(model, xs, log)
-
-            if _xp:
-
-                _have = {str(k).strip() for k, _v in (info.get("props") or [])}
-
-                for k, v in _xp:
-
-                    if str(k).strip() not in _have:
-
-                        info.setdefault("props", []).append((str(k), str(v)))
-
-                if log:
-
-                    log("欣盛图读参补参：%d 条（合计 %d 条）" % (len(_xp), len(info.get("props") or [])))
-
-            else:
-
-                _neg_set(_mdir, "xs_img_params")
-
-                if log:
-
-                    log("欣盛图读参没有结果（已记住，7 天内不再重复找）")
-
-        except Exception as e:
-
-            if log:
-
-                log("欣盛图读参补参失败：%r" % (e,))
-
-    if len(info.get("props") or []) < 5 and not _neg_get(_mdir, "web_params"):
-
-        try:
-
-            for k, v in _web_params(model, log):
-
-                if str(k).strip() not in {str(x).strip() for x, _ in (info.get("props") or [])}:
-
-                    info.setdefault("props", []).append((str(k), str(v)))
-
-        except Exception:
-
-            pass
-
-        if not _web_params._last_ok:
-
-            _neg_set(_mdir, "web_params")
-
-            if log:
-
-                log("全网搜参没有结果（已记住，7 天内不再重复找）")
-
-        # GLM 联网搜参（2026-10-29 用户令「把 GLM 加上让它去找」）：必应也空才动用，
-
-        # glm-4.5-flash 挂 web_search 真上网搜，免费。同样只补缺键、绝不覆盖已有参数。
-
-        if len(info.get("props") or []) < 5 and not _neg_get(_mdir, "glm_params"):
-
-            try:
-
-                for k, v in _glm_params(model, log):
-
-                    # 品类↔参数键矛盾闸（2026-12-02 CS34B2U1 实锤）：价格表品类
-                    # 权威先验，键与品类矛盾（灶不该有容量/内胆/烧烤）直接拒收
-                    if _cat_key_banned(model, str(k), info):
-                        if log:
-                            log("品类矛盾参数拒收：%s" % str(k)[:24])
-                        continue
-
-                    if str(k).strip() not in {str(x).strip() for x, _ in (info.get("props") or [])}:
-
-                        info.setdefault("props", []).append((str(k), str(v)))
-
-            except Exception:
-
-                pass
-
-            if not _glm_params._last_ok:
-
-                _neg_set(_mdir, "glm_params")
-
-                if log:
-
-                    log("GLM 联网搜参也没有结果（已记住，7 天内不再重复找）")
-
-    if not (info.get("title") or ""):
-
-        for src in (data, xs):
-
-            if src and src.get("pname"):
-
-                info["title"] = str(src["pname"])
-
-                break
-
-    # 品类防串（2026-11-21 CWC8-B57GHU1 实锤）：标题只剩裸型号、cat 废词「电器」时，
-
-    # 欣盛/官网 pname（「卡萨帝洗碗机8套…」）是唯一靠谱品类来源——认出品类词就升级
-
-    # cat/title，否则卖点模板掉进通用分支，洗碗机会被写成「冷藏冷冻分储」冰箱话术。
-
-    # 活抓拿不到 pname 就退本地欣盛库（xinsheng.sqlite3，name 里带品类词、category 列直接是中文品类）。
-
-    try:
-
-        import pei_core as _pc2
-
-        _cn = (_pc2.cat_name(info) or "").strip()
-
-        if not _cn or _cn in ("电器", "家电"):
-
-            _pn = ""
-
-            for _src in (data, xs):
-
-                if (_src or {}).get("pname"):
-
-                    _pn = str(_src["pname"])
-
-                    break
-
-            if not _pn:
-
-                try:
-
-                    import sqlite3 as _sq3
-
-                    _dbp = os.path.join(os.environ.get("LOCALAPPDATA", ""), "ModelLookup", "xinsheng.sqlite3")
-
-                    _db = _sq3.connect(_dbp)
-
-                    _db.row_factory = _sq3.Row
-
-                    _rows = _db.execute("select name from products where name like ? limit 10",
-
-                                        ("%" + norm_model(model) + "%",)).fetchall()
-
-                    _best = ""
-
-                    for _r in _rows:
-
-                        _nm = str(_r["name"] or "")
-
-                        if next((w for w in _pc2.CAT_WORDS if w in _nm), ""):
-
-                            _best = _nm   # 优先带品类词的（跳过「碗柜可配CWC8」这类配件名）
-
-                            break
-
-                        if not _best and _nm:
-
-                            _best = _nm
-
-                    _pn = _best
-
-                    _db.close()
-
-                except Exception:
-
-                    _pn = ""
-
-            # ③ 自家价格表兜底（2026-11-22 CWC16-B07BK 实锤：全网都搜不到的新机
-
-            # 在自家表里 cat/品名 一定有——cat 列直接是中文品类、n 是完整商品名。
-
-            # 全网五路+本地欣盛库全落空时，这是永不失败的最后一层）
-
-            try:
-
-                import payload as _pl
-
-                _nm2 = norm_model(model) or ""
-
-                for _r in (_pl.get_payload().get("rows") or []):
-
-                    _mo = str(_r.get("mo") or _r.get("c") or "")
-
-                    if _nm2 and norm_model(_mo) == _nm2:
-
-                        _cat2 = str(_r.get("cat") or "").strip()
-
-                        _n2 = str(_r.get("n") or "").strip()
-
-                        if _cat2 and _cat2 not in ("", "电器", "家电"):
-
-                            info["cat"] = _cat2
-
-                        if _n2:
-
-                            _pn = _n2
-
-                            if not any(w in str(info.get("title") or "") for w in _pc2.CAT_WORDS):
-
-                                info["title"] = _n2
-
-                        if log and (_cat2 or _n2):
-
-                            log("品类/品名从自家价格表认出：%s / %s" % (_cat2, _n2[:44]))
-
-                        break
-
-            except Exception:
-
-                pass
-
-            _w = next((w for w in _pc2.CAT_WORDS if w in _pn), "")
-
-            if _w:
-
-                info["cat"] = _w
-
-                _tt = str(info.get("title") or "")
-
-                if not any(w in _tt for w in _pc2.CAT_WORDS):
-
-                    info["title"] = _pn   # 裸型号标题升级成带品类的真名
-
-                if log:
-
-                    log("品类从 pname 认出：%s（标题升级：%s）" % (_w, info["title"]))
-
-    except Exception:
-
-        pass
-
-    if not (info.get("brand") or ""):
-
-        t = (info.get("title") or "") + " " + model
-
-        info["brand"] = "卡萨帝" if "卡萨帝" in t else ("统帅" if "统帅" in t or "Leader" in t else "海尔")
-
-    info.setdefault("model", norm_model(model) or model)
-
-    if info.get("url"):
-
-        try:
-
-            import pei_core as _pc
-
-            _c = _pc.cat_from_url(info["url"])
-
-            if _c:
-
-                info["cat"] = _c  # 缓存里的 cat 可能是旧映射（HKC3000 净水机被标洗衣机实锤），按 URL 现算覆盖
-
-        except Exception:
-
-            pass
-
-    # 抓到参数就落盘（2026-10-29 LTD-575WDS9U1 实锤：凑到 23 条却只活在内存，
-
-    # info.json 永远 0 条，下回生成又从头来）。只写有目录的（本地已有素材的）。
-
-    if (info.get("props") or []) and info.get("dir"):
-
-        try:
-
-            import pubwork as _pw
-
-            _disk = _pw.load_info(model)
-
-            _disk_n = len((_disk or {}).get("props") or [])
-
-            if len(info["props"]) > _disk_n:
-
-                _disk = dict(_disk or info)
-
-                _disk["props"] = info["props"]
-
-                if info.get("title"):
-
-                    _disk.setdefault("title", info["title"])
-
-                _pw._save_info(_disk)
-
-                if log:
-
-                    log("参数落盘：%d 条（原 %d 条）" % (len(info["props"]), _disk_n))
-
-            # kitset 权威副本（2026-10-29 聚光独立体系）：蓝底抓的真参数落自己家，
-
-            # 聚光读这份——写文案目录就算删了也不影响蓝底/聚光
-
-            try:
-
-                _kc = dict(_disk or info)
-
-                _kc["props"] = info["props"]
-
-                _kc["dir"] = model_dir(model)
-
-                os.makedirs(_kc["dir"], exist_ok=True)
-
-                with io.open(os.path.join(_kc["dir"], "info.json"), "w", encoding="utf-8") as f:
-
-                    json.dump(_kc, f, ensure_ascii=False, indent=1)
-
-            except Exception:
-
-                pass
-
-        except Exception:
-
-            pass
-
-    return info, imgs
-
-
-
-# 已知尺寸表（2026-10-29 建）：官网/中关村都拿不到尺寸时，先查这张手工表兜底。
-# v3.0.95 删视觉链区间时误吞了本定义，2026-11-27 从 v3.0.94 原样找回。
-_KNOWN_DIMS = {
-    "BCD-360WDCL": (630, 1905, 680),
-    # 2026-12-04 用户实锤要全：太平洋产品库官方参数页 760×450×83（与说明书 760×450、
-    # 开孔 700×400、净重 14.3kg 全部吻合，多方一致），尺寸铁律三格全出真数
-    "CS34B2U1": (760, 83, 450),
-}
-
-# ---------------- 具体品类探测 + 跨品类互斥（2026-12-04 文案三列全崩整改） ----------------
-# CS34B2U1 实锤：蓝底口径只有「厨电」大类 → AI 自己瞎猜具体类型（科科写燃气灶、
-# 文案三写电热水器、东星斑搬来 700W 洗碗机参数），联网搜参又把别家产品的
-# 34L/额定功率 700W 混进真数据池。病根=没人认出「电磁灶」。这三件套一起治：
-_APPLIANCE_TYPES = ("嵌入式电磁灶", "双头电磁灶", "电磁灶", "电陶炉", "集成灶", "燃气灶",
-                    "吸油烟机", "油烟机", "消毒柜", "蒸烤箱", "烤箱", "微波炉", "洗碗机",
-                    "电热水器", "燃气热水器", "热水器", "净水器", "冰箱", "冷柜", "酒柜",
-                    "洗衣机", "干衣机", "空调", "电视", "破壁机", "电风扇", "取暖器")
-
-
-def detect_type(*texts):
-    """从各路资料里认出具体品类：按来源顺序，先到先得；同一来源里
-    命中次数多者优先、次数同则词长长者优先。认不出返回 ''。"""
-    for blob_t in texts:
-        blob = str(blob_t or "")
-        if not blob:
-            continue
-        _cnt = {}
-        for w in _APPLIANCE_TYPES:
-            _c = blob.count(w)
-            if _c:
-                _cnt[w] = (_c, len(w))
-        if _cnt:
-            # 次数优先，其次词长（「电热水器」压过「热水器」），最后词表序
-            return sorted(_cnt.items(), key=lambda kv: (-kv[1][0], -kv[1][1]))[0][0]
-    return ""
-
-
-def type_conflict_words(text, keep):
-    """text 里出现的、除 keep 以外的家电类型词——互斥 ban / 脏参数过滤用。"""
-    _t = str(text or "")
-    return [w for w in _APPLIANCE_TYPES if w != keep and w in _t]
-
-
-# 型号级品类修正表（2026-12-04）：抓取源（云端图库/官网页面）把型号品类标错时，
-# 人工核实事实压过自动抓取——CS34B2U1 云端源头标「燃气灶」实锤（说明书封面 =
-# 嵌入式双头电磁灶，总功率 3400W/右灶 2600W/面板 760×450/开孔 700×400 全吻合）。
-# 不修这个，软件内点「重新生成」就会回退燃气灶口径，三列文案跟着崩。
-_KNOWN_TYPES = {
-    "CS34B2U1": "嵌入式双头电磁灶",
-}
-
-
-def known_type(model):
-    """型号级人工核实品类：命中返回修正值，没命中返回 ''。"""
-    m = str(model or "").strip().upper()
-    if not m:
-        return ""
-    v = _KNOWN_TYPES.get(m)
-    if not v:
-        try:
-            v = _KNOWN_TYPES.get(norm_model(m) or "")
-        except Exception:
-            v = None
-    return str(v or "")
-
-def _ensure_dims_legacy(info, mdir, img_urls=None, log=None):
-
-    """尺寸补漏（2026-10-29 用户令）：参数里没外形尺寸、又没有官方尺寸图时，
-
-    去中关村参数页把「外形尺寸」等缺键并进 props（已有键绝不覆盖）。
-
-    官网有图有参时主兜底不触发，但官网参数表可能就是没尺寸键（XQG100-H28E 实锤：
-
-    ZOL 详情页 index2180682 有外形尺寸，官网没有）。蓝底 generate 与聚光 img_size 共用。
-
-    返回 (info, img_urls)。有官方尺寸图时不补——图上数字才权威（ES60H-Q3 图文矛盾实锤）。"""
-
-    log = log or (lambda s: None)
-
-    model = (info.get("model") or "").strip()
-
-    pd0 = pei_core.prop_dict(info.get("props") or [])
-
-    have_si = bool(mdir and os.path.isfile(os.path.join(mdir, "sizeimg.jpg")))
-
-    # 灶具式两段尺寸也算「有尺寸」（2026-10-29 JZT-QHA7BE9 实锤：官网给了
-
-    # 台面730*420/挖孔650*350，这里却跑去中关村找不存在的「外形尺寸」白烧一轮）
-
-    if have_si or _parse_dims(pd0) or any(k in pd0 for k in ("台面尺寸", "挖孔尺寸", "开孔尺寸")) \
-            or _KNOWN_DIMS.get(model) or _KNOWN_DIMS.get(norm_model(model) or ""):
-
-        return info, img_urls
-
-    log("参数里没外形尺寸，去中关村补…")
-
-    if mdir and _neg_get(mdir, "zol_dims"):
-
-        log("中关村补参已试过没有（7 天内不重复找）")
-
-        return info, img_urls
-
-    try:
-
-        zi, zp = _zol_data(model, (info.get("brand") or ""), log)
-
-    except Exception as e:
-
-        log("中关村补参失败：%r" % (e,))
-
-        if mdir:
-
-            _neg_set(mdir, "zol_dims")
-
-        return info, img_urls
-
-    if zi and not img_urls:
-
-        img_urls = [(u, "中关村") for u in zi if u]
-
-    if zp:
-
-        have = {str(k) for k, _v in (info.get("props") or [])}
-
-        for k, v in zp:
-
-            if str(k) not in have:
-
-                info.setdefault("props", []).append((k, v))
-
-        log("中关村补参：%d 条（合计 %d 条）" % (len(zp), len(info.get("props") or [])))
-
-    elif mdir and not _parse_dims(pei_core.prop_dict(info.get("props") or [])):
-
-        _neg_set(mdir, "zol_dims")
-
-        log("中关村也没有尺寸参数（已记住，7 天内不再重复找）")
-
-    return info, img_urls
 
 
 
@@ -6965,97 +5809,49 @@ def generate(model, force=0, log=None, chain="book", copyonly=0, pickdone=0, ski
             except Exception:
                 pass
     if not _resumed:
-        if chain == "legacy":
-            # 婷（白字/婷宝版）专用老链：v3.0.87 原版行为（含 AI 选图），与宝新链互不影响
-            log("抓参数/机图（婷老链：爬虫→官网→欣盛→中关村）…")
-            info, img_urls = _gather_info_legacy(model, log,
-                                                 force=1 if (force and not copyonly) else 0)
-            if not img_urls or not (info.get("props") or []):
-                # 官网/欣盛没图或没参数：中关村在线兜底（用户令 2026-10-21）
-                log("常规渠道缺料，试中关村…")
-                zimgs, zprops = _zol_data(model, (info or {}).get("brand") or "", log)
-                zimgs = [(u, "中关村") for u in zimgs if u]   # 下载落盘按来源进 中关村\ 文件夹
-                if zimgs and not img_urls:
-                    img_urls = zimgs
-                if zprops and not (info.get("props") or []):
-                    info["props"] = zprops
-            info, img_urls = _ensure_dims_legacy(info, mdir, img_urls, log)
-        else:
-            log("抓参数/机图（顺序：官网→说明书站→欣盛，限速潜行中）…")
-            # copyonly=1：参数重抓（文案重出要新数据），图源不强制（选图层短路不换主图）
-            info, img_urls = _gather_info(model, log, force=1 if (force and not copyonly) else 0)
-            # 尺寸补漏（2026-10-29 用户令「一个机器怎么可能没有尺寸」；2026-11-23 新链：
-            # 中关村下线，缺尺寸键改问说明书站——详见 _ensure_dims）。
-            info, img_urls = _ensure_dims(info, mdir, img_urls, log)
+        log("抓参数/机图（顺序：官网→说明书站→欣盛，限速潜行中）…")
+        # copyonly=1：参数重抓（文案重出要新数据），图源不强制（选图层短路不换主图）
+        info, img_urls = _gather_info(model, log, force=1 if (force and not copyonly) else 0)
+        # 尺寸补漏（2026-10-29 用户令「一个机器怎么可能没有尺寸」；2026-11-23 新链：
+        # 中关村下线，缺尺寸键改问说明书站——详见 _ensure_dims）。
+        info, img_urls = _ensure_dims(info, mdir, img_urls, log)
         # 本机真实尺寸（中关村图集尺寸图的对号基准）：_ensure_dims 后 props 里该有的都有了
         try:
             _want = _parse_dims(dict(info.get("props") or []))
         except Exception:
             _want = None
-        if chain == "legacy":
-            # 2026-11-26 用户令「婷的窗口也改成跟宝的窗口一样自行选图」：婷老链同口径
-            # 砍 AI/代码选图——抓图全落盘+全量清单（cand.json），缺主图/尺寸图
-            # need_pick 交选图面板人工点选，选完 pickdone=1 接力渲染。
-            if copyonly:
-                prod = os.path.join(mdir, "product.png")
-                prod = prod if os.path.isfile(prod) else None
-            else:
-                _prod2, _size2 = _cand_collect(
-                    model, img_urls, mdir, log,
-                    page_url=(info or {}).get("url") or None,
-                    kind=(info or {}).get("kind") or (info or {}).get("cat") or "",
-                    force=1 if (force and not copyonly) else 0)
-                # 2026-12-02 CS34B2U1 死循环实锤：快照 props 空 → 落重抓兜底 →
-                # 兜底 need_pick 不认 skipsize=1 → 用户点「没尺寸图？自动画」
-                # → 重抓 → 又弹面板 → 无限循环（app.log 三轮实锤）。skipsize=1
-                # = 用户明确「无尺寸图出图」——主图缺才弹面板，尺寸图缺照直渲染
-                # （自动画=主图描线稿当尺寸图）。
-                if not _prod2 or (not _size2 and not skipsize):
-                    _miss = (["主图"] if not _prod2 else []) + (["尺寸图"] if not _size2 else [])
-                    try:
-                        with io.open(os.path.join(mdir, "_state_pick.json"), "w",
-                                     encoding="utf-8") as f:
-                            json.dump({"info": info, "zimgs": zimgs or []},
-                                      f, ensure_ascii=False)
-                    except Exception:
-                        pass
-                    return {"ok": True, "need_pick": True, "model": model, "missing": _miss,
-                            "msg": "抓图完成——在选图面板点选%s，没有合适的直接上传"
-                                   % "、".join(_miss)}
-                prod = _prod2
+        # 2026-11-26 用户令「AI选图跟代码选图全部删除，下载完了就全部铺出来我来选」：
+        # 宝套图新链不再自动选主图/尺寸图——_cand_collect 抓图全落盘+全量清单
+        # （cand.json），铺给选图面板人工点选；缺主图或缺尺寸图 → need_pick 返回
+        # （前端开选图面板），选完 pickdone=1 接力渲染，不再重抓。
+        if copyonly:
+            # 文案重出图零动作（顺带修掉 copyonly 不短路选图的遗留）：只认现有产物
+            prod = os.path.join(mdir, "product.png")
+            prod = prod if os.path.isfile(prod) else None
         else:
-            # 2026-11-26 用户令「AI选图跟代码选图全部删除，下载完了就全部铺出来我来选」：
-            # 宝套图新链不再自动选主图/尺寸图——_cand_collect 抓图全落盘+全量清单
-            # （cand.json），铺给选图面板人工点选；缺主图或缺尺寸图 → need_pick 返回
-            # （前端开选图面板），选完 pickdone=1 接力渲染，不再重抓。
-            if copyonly:
-                # 文案重出图零动作（顺带修掉 copyonly 不短路选图的遗留）：只认现有产物
-                prod = os.path.join(mdir, "product.png")
-                prod = prod if os.path.isfile(prod) else None
-            else:
-                _prod2, _size2 = _cand_collect(
-                    model, img_urls, mdir, log,
-                    page_url=(info or {}).get("url") or None,
-                    kind=(info or {}).get("kind") or (info or {}).get("cat") or "",
-                    force=1 if (force and not copyonly) else 0)
-                # 2026-12-02 CS34B2U1 死循环实锤：快照 props 空 → 落重抓兜底 →
-                # 兜底 need_pick 不认 skipsize=1 → 用户点「没尺寸图？自动画」
-                # → 重抓 → 又弹面板 → 无限循环（app.log 三轮实锤）。skipsize=1
-                # = 用户明确「无尺寸图出图」——主图缺才弹面板，尺寸图缺照直渲染
-                # （自动画=主图描线稿当尺寸图）。
-                if not _prod2 or (not _size2 and not skipsize):
-                    _miss = (["主图"] if not _prod2 else []) + (["尺寸图"] if not _size2 else [])
-                    try:
-                        with io.open(os.path.join(mdir, "_state_pick.json"), "w",
-                                     encoding="utf-8") as f:
-                            json.dump({"info": info, "zimgs": zimgs or []},
-                                      f, ensure_ascii=False)
-                    except Exception:
-                        pass
-                    return {"ok": True, "need_pick": True, "model": model, "missing": _miss,
-                            "msg": "抓图完成——在选图面板点选%s，没有合适的直接上传"
-                                   % "、".join(_miss)}
-                prod = _prod2
+            _prod2, _size2 = _cand_collect(
+                model, img_urls, mdir, log,
+                page_url=(info or {}).get("url") or None,
+                kind=(info or {}).get("kind") or (info or {}).get("cat") or "",
+                force=1 if (force and not copyonly) else 0)
+            # 2026-12-02 CS34B2U1 死循环实锤：快照 props 空 → 落重抓兜底 →
+            # 兜底 need_pick 不认 skipsize=1 → 用户点「没尺寸图？自动画」
+            # → 重抓 → 又弹面板 → 无限循环（app.log 三轮实锤）。skipsize=1
+            # = 用户明确「无尺寸图出图」——主图缺才弹面板，尺寸图缺照直渲染
+            # （自动画=主图描线稿当尺寸图）。
+            if not _prod2 or (not _size2 and not skipsize):
+                _miss = (["主图"] if not _prod2 else []) + (["尺寸图"] if not _size2 else [])
+                try:
+                    with io.open(os.path.join(mdir, "_state_pick.json"), "w",
+                                 encoding="utf-8") as f:
+                        json.dump({"info": info, "zimgs": zimgs or []},
+                                  f, ensure_ascii=False)
+                except Exception:
+                    pass
+                return {"ok": True, "need_pick": True, "model": model, "missing": _miss,
+                        "msg": "抓图完成——在选图面板点选%s，没有合适的直接上传"
+                               % "、".join(_miss)}
+            prod = _prod2
     log("组装套图数据…")
     # 2026-11-27 用户令「官网说明书欣盛抓到的参数卖点全部合并成一份给AI写文案
     # 还有给出图的」：欣盛详情图读参+联网搜参在此并池（图已落盘，读参有料可看），
@@ -7340,164 +6136,6 @@ def regen_one(model, n, log=None):
     # 2026-11-27 用户令「成片自检删」：单张也不再跑成片复检
     return {"ok": True, "n": n, "file": out, "blur": blur_warn(bdir)}
 
-
-@serialized
-def _ting_pick_rows(info, cfg):
-    """婷号白字参数挑选（2026-11-27 用户令「婷直接读抓取下来的参数，不要跟
-    科科+东星斑有关系」）：从抓取原始 info.props 全量池挑 6-8 条——避开
-    cfg.params_rows 科科批已用键（防婷图与宝蓝底参数图重复），含数字值优先
-    （参数卡大数字版式吃数字），预留黑名单剔除。空池返回 []（调用方回退 cfg）。"""
-    try:
-        used = set()
-        _pr = (cfg or {}).get("params_rows") or []
-        for r0 in _pr:
-            if isinstance(r0, (list, tuple)) and len(r0) >= 2:
-                used.add(str(r0[0]).strip())
-        pool = []
-        for r0 in (info.get("props") or []):
-            if not (isinstance(r0, (list, tuple)) and len(r0) >= 2):
-                continue
-            k, v = str(r0[0]).strip(), str(r0[1]).strip()
-            if not k or not v or k in used or k == "尺寸":
-                continue
-            if v in ("暂无数据", "暂无", "无", "-", "/"):
-                continue
-            if _PARAM_RESERVED_RE.search(k):
-                continue
-            pool.append((k, v))
-        pool.sort(key=lambda r0: 0 if re.search(r"\d", r0[1]) else 1)
-        return pool[:8]
-    except Exception:
-        return []
-
-
-def white_hero(model, tone="blue", log=None):
-    """白字套图（2026-11-03 用户令「跟蓝底一样配够四张 + 文案搬过来 + 微改不跟本家同款」）：
-    用蓝底同一套 cfg/机图/AI 选图结果，整套四张按 tone 出变体——
-    tone='blue' 蓝底白字（深蓝胶囊微改版，不跟本家同款）、tone='purple' 紫底白字。
-    产物落 peiwork/<型号>/白字/蓝底/img_1..4.jpg 与 白字/紫底/img_1..4.jpg（2026-11-03 分文件夹），
-    配文窗图片库按「首图 · 白字」组带出。没有参数快照时自动先跑一遍蓝底。"""
-    log = log or (lambda s: None)
-    _tone_purple = (str(tone or "").lower().startswith("p") or "紫" in str(tone or ""))
-    _tone = "purple" if _tone_purple else "blue"
-    _pre = "紫底白字" if _tone_purple else "蓝底白字"
-    j, mdir = _cfg_of(model)
-    _thin = False
-    if j and j.get("cfg"):
-        # 2026-11-26 用户令「婷的数据跟宝一样」：婷老链跑过的快照偏薄（参数行<5，
-        # 说明书独有键/卖点全缺）——白字照它渲染永远瘦。薄快照自愈：绕过快照缓存
-        # 落宝链完整抓取（skip_cache=1），跑完 set.json 全量落盘，之后秒开。
-        _pr = j["cfg"].get("params_rows") or {}
-        _n = len(list(_pr.items()) if isinstance(_pr, dict) else _pr)
-        _thin = (not _pr) or _n < 5
-    if not j or not j.get("cfg") or _thin:
-        # 2026-11-04 实锤死锁：老数据（白字功能上线前出的）set.json 没有 cfg，而
-        # generate(force=0) 缓存命中直接短路返回，cfg 永远补不上 → 每开窗必弹
-        # 「蓝底参数快照拿不到」。改 force=1 真重出一遍（跟 regen_one 老数据同口径），
-        # 跑完 cfg 落盘，之后白字秒开。
-        log(("参数快照偏薄（旧婷链数据，参数行%d<5），重走宝链全量抓取…" % _n) if _thin
-            else "没有参数快照，先跑一遍蓝底（1-2 分钟，跑一次以后秒开）…")
-        # 2026-11-26 用户令「婷的抓取图模式跟宝的一样，数据也是——官网+说明书，
-        # 实在不行欣盛」：婷链缺快照重跑改走宝链完整抓取（官网→说明书→尺寸补漏），
-        # 不再走婷老链瘦数据（爬虫→官网→欣盛→中关村，没说明书 OCR，卖点/参数薄）。
-        # legacy 分支代码保留成死路，婷/宝数据彻底同源；选图 need_pick 透传不变。
-        _g = generate(model, 1, log=log, skip_cache=1)
-        if _g and _g.get("need_pick"):
-            return {"ok": True, "need_pick": True, "model": model,
-                    "missing": _g.get("missing") or ["主图"],
-                    "msg": _g.get("msg") or "抓图完成——请在选图面板点选主图/尺寸图"}
-        j, mdir = _cfg_of(model)
-        if not j or not j.get("cfg"):
-            raise RuntimeError("蓝底参数快照拿不到——先在蓝底里给这个型号出一次图")
-    cfg = j["cfg"]
-    prod = os.path.join(mdir, "product.png")
-    if not os.path.isfile(prod):
-        raise RuntimeError("主图丢了（product.png 不在），先在蓝底里重出一次")
-    # 2026-11-26 用户令「婷的文件存储肯定是跟宝的是一样的」：白字产物迁 kitset/<型号>/白字/
-    # （跟蓝底/聚光/抓取图库同一屋檐——官网/欣盛/中关村/说明书 分文件夹也在 kitset），
-    # peiwork 只留写文案缓存不再存套图；旧 peiwork/<型号>/白字/ 历史图硬链入伙（幂等）。
-    wroot = os.path.join(mdir, "白字")
-    try:
-        import pubwork as _pw_w
-        _ow = os.path.join(_pw_w.mdir(model), "白字")
-        if os.path.isdir(_ow) and os.path.abspath(_ow) != os.path.abspath(wroot):
-            for _osub in ("蓝底", "紫底", ""):
-                _sd = os.path.join(_ow, _osub) if _osub else _ow
-                if not os.path.isdir(_sd):
-                    continue
-                for _f in os.listdir(_sd):
-                    if not _f.lower().endswith((".jpg", ".jpeg", ".png")):
-                        continue
-                    _link_or_copy(os.path.join(_sd, _f),
-                                  os.path.join(wroot, _osub, _f) if _osub else os.path.join(wroot, _f))
-    except Exception:
-        pass
-    # 2026-11-03 用户令：蓝/紫分文件夹（白字\蓝底\ 与 白字\紫底\），文件名统一 img_1..4
-    _sub = "紫底" if _tone_purple else "蓝底"
-    wdir = os.path.join(wroot, _sub)
-    os.makedirs(wdir, exist_ok=True)
-    # 老版单张文件清掉（升级成四张套后留着只会让图片库出现孤儿）；
-    # 旧版混在 白字\ 根下的四张套搬进对应子文件夹（幂等：目标已有就删源不覆盖）
-    for _old in ("蓝底白字.jpg", "紫底白字.jpg"):
-        _op = os.path.join(wroot, _old)
-        if os.path.isfile(_op):
-            try:
-                os.remove(_op)
-            except Exception:
-                pass
-    for _pfx, _dst in (("蓝底白字", "蓝底"), ("紫底白字", "紫底")):
-        for _n in (1, 2, 3, 4):
-            _op = os.path.join(wroot, "%s_%d.jpg" % (_pfx, _n))
-            if os.path.isfile(_op):
-                try:
-                    _dd = os.path.join(wroot, _dst)
-                    os.makedirs(_dd, exist_ok=True)
-                    if not os.path.isfile(os.path.join(_dd, "img_%d.jpg" % _n)):
-                        shutil.move(_op, os.path.join(_dd, "img_%d.jpg" % _n))
-                    else:
-                        os.remove(_op)
-                except Exception:
-                    pass
-    points = j.get("points") or []
-    # 2026-11-27 用户令「婷号发白字蓝+白字紫就直接读抓取下来的参数就好了，
-    # 不要跟我的科科+东星斑有关系」：婷号图数据彻底与 AI 文案体系分家——
-    # ①参数图吃抓取原始 props 全量挑（避开科科批已用键，防与宝蓝底参数图重复）；
-    # ②卖点图吃官网卖点原文（pei_core.sellpoints，非 AI 生成）；③缺数据回退原
-    # cfg 链不让图空。首图胶囊/尺寸图为客观信息不动。
-    info_t = load_kinfo(model) or {}
-    ting_rows = _ting_pick_rows(info_t, cfg)
-    ting_cfg = dict(cfg)
-    if ting_rows:
-        ting_cfg["params_rows"] = ting_rows
-    try:
-        import pei_core as _pc_t
-        ting_points = [str(x).strip() for x in (_pc_t.sellpoints(info_t) or [])
-                       if str(x).strip()]
-        if not ting_points:
-            ting_points = [str(x).strip() for x in (info_t.get("selling") or [])
-                           if str(x).strip()]
-    except Exception:
-        ting_points = []
-    if len(ting_points) < 3:
-        ting_points = points   # 抓取原文不够 → 回退（宁用 AI 份也不让卖点图空）
-    if log and ting_rows:
-        log("婷号参数走抓取原始 %d 条（避开科科批），卖点走官网原文 %d 条"
-            % (len(ting_rows), len(ting_points)))
-    outs = []
-    for n in (1, 2, 3, 4):
-        out = os.path.join(wdir, "img_%d.jpg" % n)
-        log("渲染白字第 %d/4 张…" % n)
-        if n == 1:
-            _render_img1(cfg, Image.open(prod), out, tone=_tone, ting=True)
-        elif n == 2:
-            # 2026-11-03 用户令：白字蓝/紫的②③④全部用专属版式，绝不跟本家蓝底同款
-            (_wp_img2 if _tone_purple else _wv_img2)(ting_cfg, Image.open(prod), out, _tone, ting=True)
-        elif n == 3:
-            (_wp_img3 if _tone_purple else _wv_img3)(ting_cfg, ting_points, out, _tone, ting=True)
-        else:
-            (_wp_img4 if _tone_purple else _wv_img4)(cfg, Image.open(prod), out, _tone, ting=True)
-        outs.append(out)
-    return {"ok": True, "tone": _tone, "files": outs}
 
 
 def apply_water(bdir):
