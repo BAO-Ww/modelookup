@@ -95,7 +95,7 @@ def model_dir(model):
 # 下载的候选图按来源进 官网/欣盛/中关村/其他 子文件夹
 SPOT_SUB = "聚光"
 BLUE_SUB = "蓝底"
-_SRC_TAG_DIRS = ("官网", "说明书", "欣盛", "中关村", "其他")
+_SRC_TAG_DIRS = ("聚水潭", "官网", "说明书", "欣盛", "中关村", "其他")   # 2026-12-09 用户令「抓取的就是新加的聚水潭」：聚水潭图有自己的家
 _MIG_OK = set()
 
 
@@ -3511,7 +3511,16 @@ def _write_cand_manifest(model, mdir):
     收录 官网/欣盛/中关村/说明书/其他 五源子目录 + 型号根散图（系统产物排除），
     每源字节降序；每张带 来源/相对路径/px 尺寸/字节 —— 选图面板直接铺这个。"""
     items = []
-    for sub in _SRC_TAG_DIRS:
+    # 2026-12-09 用户令「抓取的就是新加的聚水潭啊，不要其他的了」：聚水潭图在
+    # （聚水潭/ 子目录有图）→ 候选只铺聚水潭，官网/欣盛/中关村/说明书/其他一概
+    # 不再进面板；聚水潭没图的型号（退旧链）保持原全源铺法，绝不空手。
+    _subs = _SRC_TAG_DIRS
+    _jsd = os.path.join(mdir, "聚水潭")
+    if os.path.isdir(_jsd) and any(
+            not f.startswith(".") and f.lower().endswith((".jpg", ".jpeg", ".png", ".webp"))
+            for f in os.listdir(_jsd)):
+        _subs = ("聚水潭",)
+    for sub in _subs:
         sd = os.path.join(mdir, sub)
         if not os.path.isdir(sd):
             continue
@@ -3628,6 +3637,26 @@ def _cand_collect(model, img_urls, mdir, log, page_url=None, kind="", force=0):
             _exist_md5.add(_fh)
         _sdir = os.path.join(mdir, tag if tag in _SRC_TAG_DIRS else "其他")
         os.makedirs(_sdir, exist_ok=True)
+        # 2026-12-09 用户令「介绍图还有尺寸图啊，一并全部下载下来啊」：聚水潭商品
+        # 详情长图（790×36900 级，官方「尺寸和参数」线稿就在其中一段）整张没法选——
+        # 高超 6000px 切成 3000px/片（片间叠 200px 保板块跨界完整）逐片进候选，
+        # 尺寸图那片在面板直接点选当 sizeimg，不再只能自动画。
+        if tag == "聚水潭" and im.size[1] > 6000 and im.size[1] / max(1, im.size[0]) > 6:
+            _SEG, _OVL = 3000, 200
+            _i, _y = 0, 0
+            while _y < im.size[1]:
+                _b = (0, _y, im.size[0], min(_y + _SEG, im.size[1]))
+                if _b[3] - _b[1] < 400:
+                    break          # 尾片太短不收
+                try:
+                    im.crop(_b).convert("RGB").save(
+                        os.path.join(_sdir, "src_%d_%d.jpg" % (n, _i)), quality=92)
+                    _i += 1
+                except Exception:
+                    break
+                _y += _SEG - _OVL
+            if _i:
+                continue
         fp = os.path.join(_sdir, "src_%d.jpg" % n)
         with io.open(fp, "wb") as f:
             f.write(raw)
@@ -5398,7 +5427,7 @@ def sync_spot_size(model, info, log=None):
 
 
 @serialized
-def _rerender_cached(model, mdir, old, log):
+def _rerender_cached(model, mdir, old, log, skipsize=0):
     """用已抓好的 set.json 快照重渲染蓝底四张（2026-11-13 用户令「重新生成别重新抓」）。
     抓取产物（product.png / sizeimg.jpg / 官网图）都在盘上，只重跑渲染 + AI 复检，
     不走网络。set.json 或 product.png 缺料时调用方回退完整抓取链。"""
@@ -5442,6 +5471,12 @@ def _rerender_cached(model, mdir, old, log):
     if not (cfg.get("sizeimg") and os.path.isfile(cfg["sizeimg"])):
         if os.path.isfile(_si):
             cfg["sizeimg"] = _si   # 末尾 res["cfg"]=cfg 会随 set.json 落盘回写
+        elif skipsize:
+            # 2026-12-09 实锤：选图面板「没尺寸图？自动画」（pickdone=1&skipsize=1）
+            # 撞上有 set.json 快照的型号 → 这里不认 skipsize 直接 need_pick 弹回面板
+            # 死循环——自动画永远点不动。_render_img4 对 sizeimg 缺省自带手绘线框
+            # 兜底（照印卡底三围），skipsize=1 时置空直渲染即可。
+            cfg["sizeimg"] = None
         elif cfg.get("model"):
             return {"ok": True, "need_pick": True, "model": cfg.get("model"),
                     "missing": ["尺寸图"],
@@ -5788,7 +5823,7 @@ def generate(model, force=0, log=None, chain="book", copyonly=0, pickdone=0, ski
                     # 2026-12-04 CS34B2U1 实锤补「厨电」：大类词快照同样不可信
                     # （蓝底口径只有「厨电」→ AI 瞎猜类型，三列文案全崩），一并挡掉。
                     if str(_cfg.get("cat") or "") not in ("", "电器", "家电", "厨电"):
-                        return _rerender_cached(model, mdir, _old, log)
+                        return _rerender_cached(model, mdir, _old, log, skipsize=skipsize)
             except Exception:
                 pass
         # 强制重出时清掉旧的尺寸图缓存（251WBIU1 白门板假阳性实锤：不改代码也得能自愈）
