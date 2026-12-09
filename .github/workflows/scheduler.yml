@@ -26,6 +26,9 @@ jobs:
     steps:
       - name: Dispatch shift (local runner first, cloud fallback)
         uses: actions/github-script@v7
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}   # runners 列表要 administration:read，
+                                              # 内置 token 拿不到（403 实锤）→ 用仓库 GH_TOKEN
         with:
           script: |
             const cron = (context.payload.schedule || [])[0] || '';
@@ -46,10 +49,19 @@ jobs:
               core.info('recent run exists (' + (last.event || '?') + '), skip');
               return;
             }
-            const rl = await github.rest.actions.listSelfHostedRunnersForRepo({
-              owner: context.repo.owner, repo: context.repo.repo, per_page: 20,
+            // runners 列表需要 administration:read → 用 GH_TOKEN（classic repo scope）
+            const rl = await fetch('https://api.github.com/repos/' + context.repo.owner
+              + '/' + context.repo.repo + '/actions/runners?per_page=20', {
+              headers: { 'Authorization': 'Bearer ' + process.env.GH_TOKEN,
+                         'User-Agent': 'modelookup-scheduler',
+                         'Accept': 'application/vnd.github+json' },
             });
-            const online = (rl.data.runners || []).some(r => r.status === 'online');
+            if (!rl.ok) {
+              core.setFailed('runners list HTTP ' + rl.status + '（GH_TOKEN 失效？）');
+              return;
+            }
+            const rd = await rl.json();
+            const online = (rd.runners || []).some(r => r.status === 'online');
             await github.rest.actions.createWorkflowDispatch({
               owner: context.repo.owner, repo: context.repo.repo,
               workflow_id: wf, ref: 'main',
