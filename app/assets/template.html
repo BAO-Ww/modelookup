@@ -943,10 +943,13 @@ function pubLeftOf(mo, kind, name, code){
        才漏的，现在直接用全仓可用量，不会重蹈） */
   var live = stockOf(mo, name, code);
   if (live){
-    /* 2026-12-08 用户令：滞销/样机只数隆阳组织库存（皓群还是皓群的，不并进来） */
+    /* 2026-12-08 用户令：滞销/样机只数隆阳组织库存（皓群还是皓群的，不并进来）。
+       2026-12-09 用户令「正品归正品」：正品发布不看组织口径，照老准绳数全仓可用量
+       ——BCD-501 那 4 台在隆顺仓被误报下架就是这里卡错口径（滞销机的正品发布，
+       货在隆顺仓也是真有货）。 */
     var _itp = null;
     for (var _ip = 0; _ip < ALL.length; _ip++){ if (ALL[_ip].mo === mo){ _itp = ALL[_ip]; break; } }
-    if (isLsCard(_itp)){
+    if (isLsCard(_itp) && kind === 's'){
       var _sp = lsStockSplit(live), _sum = 0;
       _sp.ly.forEach(function(x){ _sum += (+x.n || 0); });
       return Math.round(_sum);
@@ -4041,6 +4044,12 @@ function renderItem(it){
   if (_lm) _toks = _toks.concat(_lm); else _toks.push(['滞销机', _bTok(it.natkl, it.natl)]);
   if (_sm) _toks = _toks.concat(_sm); else _toks.push(['样机', _bTok(it.natks, it.nats)]);
   _toks = _toks.filter(function(x){ return x[1]; });
+  /* 2026-12-09 用户令「滞销机能发全国的正品也是能发的不用出两个」：口径里只要有全国，
+     区域子集牌（广东东莞之类）全部让位——能全国就能区域，两块牌冗余 */
+  if (_toks.length > 1 && _toks.some(function(x){ return String(x[1].t).indexOf('全国') >= 0; })){
+    var _natOnly = _toks.filter(function(x){ return String(x[1].t).indexOf('全国') >= 0; });
+    if (_natOnly.length) _toks = _natOnly;
+  }
   if (_toks.length === 1){
     var _t1 = _toks[0][1];
     natHTML += '<span class="pill ' + _t1.cls + '"' + (_t1.tt ? ' title="' + esc(_t1.tt) + '"' : '') + '>' + esc(_t1.t) + '</span> ';
@@ -4142,7 +4151,7 @@ function renderItem(it){
       if (_pool.length > WMAX){
         liveHTML += '<span class="pill whmore"' + _scAttr + '>等 ' + _pool.length + ' 个仓</span>';
       }
-    } else if (whs.length && !_ls){
+    } else if (whs.length){  /* 2026-12-09 用户令：隆阳/皓群零命中也要出仓名——「正品仓 4」看不出是哪个仓不行 */
       /* 2026-11-21 用户令「这样显示我不好看」：原生 title 气泡换行被吞，去掉——
          悬浮明细走自绘悬浮卡（document 层，openStockTrace 下方），点击仍弹溯源大表 */
       var WMAX = 4;
@@ -8789,7 +8798,10 @@ function pubStockWarn(){
     }
     var kind = m.k || (it && it.k === 's' ? 's' : 'l');
     var left = pubLeftOf((it && it.mo) || c, kind, it ? nameOf(it) : '', it ? it.code : '');   // 用型号查库存，别用记录键（变体码查不到）
-    if (left <= 0) lost.push({ c: c, s: c + '（' + (kind === 's' ? '样机' : '正品') + '）', nt: !it });
+    if (left <= 0){
+      var _lbl = (kind === 's' ? (it && isLsCard(it) ? '滞销' : '样机') : '正品');
+      lost.push({ c: c, s: c + '（' + _lbl + '）', nt: !it });
+    }
   });
   if (!lost.length){ box.hidden = true; box.innerHTML = ''; PUBWARN_LOST = []; return; }
   PUBWARN_LOST = lost;
