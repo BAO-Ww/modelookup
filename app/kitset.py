@@ -826,9 +826,13 @@ def _render_img2(cfg, prod, out, safe=False):
     d.text((60, 900), cfg["size_label"], font=_font(F_LIGHT, 27), fill=GRAY)
     sp2 = cfg.get("size_pills") or []
     _fp = _font(F_REG, 21 if safe else 23)
-    if sp2:
+    # 2026-12-08 聚水潭链实锤：兜底只出一条胶囊（只有台面/挖孔之一）时 sp2[1] 越界
+    # ——几条画几条：两条画对，一条画单，没有画「以实物为准」
+    if len(sp2) >= 2:
         w2 = _pill(d, 1020, 894, sp2[1], _fp, h=42)
         _pill(d, 1020 - w2 - 12, 894, sp2[0], _fp, h=42)
+    elif len(sp2) == 1:
+        _pill(d, 1020, 894, sp2[0], _fp, h=42)
     else:
         _pill(d, 1020, 894, "以实物为准", _fp, h=42)
     d.rectangle([60, 960, 1020, 961], fill=LINE)
@@ -1159,23 +1163,17 @@ def _render_img4(cfg, out, prod=None, safe=False):
     if cfg.get("dims"):
         W, H, D = cfg["dims"]
         # 2026-11-21 用户「尺寸图是什么鬼」实锤改：空线框换成真机线稿当正视图
-        # （产品照片描线，无机图才退空框），宽/高尺寸线照标，俯视图压扁放底部，
+        # （产品照片描线，无机图才退空框），宽/高尺寸线照标，
         # 嵌入式机型把「最小开孔」一并印上（装橱柜的人最关心这个）。
+        # 2026-12-09 用户令「不能左右排序嘛，为什么是上下」：正视图/俯视图改**左右
+        # 并排**——原来俯视图压扁塞正视图底下，冰箱这类高机正视图吃掉整版、
+        # 俯视图挤在卡底。改左正右俯：正视图限高 540/限宽 340，俯视图限宽 380/
+        # 限高 380，各自半版垂直居中（版心 200~740，卡底品牌/宽高深行不动）。
         sk = None
         try:
             sk = _sketch_rgba(prod, color=(28, 30, 34)) if prod else None
         except Exception:
             sk = None
-        fh = 380
-        fw = max(60, min(620, int(W / H * fh)))
-        fx, fy = 540 - fw // 2, 240
-        if sk is not None:
-            sc5 = min(float(fw) / sk.width, float(fh) / sk.height)
-            sk5 = sk.resize((max(1, int(sk.width * sc5)), max(1, int(sk.height * sc5))), Image.LANCZOS)
-            C.paste(sk5, (540 - sk5.width // 2, fy + max(0, (fh - sk5.height) // 2)), sk5)
-        else:
-            d.rounded_rectangle([fx, fy, fx + fw, fy + fh], radius=10, outline=INK, width=2)
-            d.line([fx + 14, fy + fh - 44, fx + fw - 14, fy + fh - 44], fill=GRAY, width=1)
 
         def dim_line(x1, y1, x2, y2, label, vertical=False):
             d.line([x1, y1, x2, y2], fill=GRAY, width=2)
@@ -1188,22 +1186,37 @@ def _render_img4(cfg, out, prod=None, safe=False):
                 d.line([x2, y2 - 8, x2, y2 + 8], fill=GRAY, width=2)
                 d.text(((x1 + x2) // 2, y1 - 18), label, font=_font(F_REG, 26), fill=INK, anchor="mb")
 
-        dim_line(fx, fy - 40, fx + fw, fy - 40, str(W))
-        dim_line(fx + fw + 36, fy, fx + fw + 36, fy + fh, str(H), vertical=True)
-        # 2026-11-22 CWC16 实锤：居中的「正视图」会和俯视图宽度标注叠字（同在版心中线），
-        # 挪到正视图盒子左边缘——俯视图 821 标注在版心中央，互不相碰
-        d.text((fx, fy + fh + 14), "正视图", font=_font(F_LIGHT, 22), fill=LGRAY, anchor="ma")
-        # 俯视图（宽×深）：先限高再反推宽，冰箱这类高机不撑爆版面
-        # 2026-11-25 用户令「尺寸图下面一定是要跟其他型号一样的，铁律」：本分支原来
-        # 只印宽高深灰行、漏了品牌+型号行（sizeimg 分支/兜底分支都有）——EC8005-MV5U1
-        # 实锤卡底少一行。俯视图整体上提 16px 给品牌行腾位（标签原 896~918 会擦叠）。
-        ph2 = min(150, max(24, int(D / W * 300)))
-        pw2 = max(60, min(620, int(ph2 * W / D)))
-        px2, py2 = 540 - pw2 // 2, fy + fh + 96
+        _ty0, _ty1 = 200, 740          # 版心（俯视图与正视图垂直居中在这段里）
+        # 左半：正视图（宽×高）
+        fh = 540
+        fw = int(W / float(H) * fh) if H else 300
+        if fw > 340:
+            fw = 340
+            fh = max(40, int(fw * float(H) / W))
+        fcx = 280
+        fx, fy = fcx - fw // 2, _ty0 + max(0, (540 - fh) // 2)
+        if sk is not None:
+            sc5 = min(float(fw) / sk.width, float(fh) / sk.height)
+            sk5 = sk.resize((max(1, int(sk.width * sc5)), max(1, int(sk.height * sc5))), Image.LANCZOS)
+            C.paste(sk5, (fcx - sk5.width // 2, fy + max(0, (fh - sk5.height) // 2)), sk5)
+        else:
+            d.rounded_rectangle([fx, fy, fx + fw, fy + fh], radius=10, outline=INK, width=2)
+            d.line([fx + 14, fy + fh - 44, fx + fw - 14, fy + fh - 44], fill=GRAY, width=1)
+        dim_line(fx, fy - 36, fx + fw, fy - 36, str(W))
+        dim_line(fx + fw + 32, fy, fx + fw + 32, fy + fh, str(H), vertical=True)
+        d.text((fcx, fy + fh + 14), "正视图", font=_font(F_LIGHT, 22), fill=LGRAY, anchor="ma")
+        # 右半：俯视图（宽×深）
+        pw2 = 380
+        ph2 = int(pw2 * float(D) / W) if W else 200
+        if ph2 > 380 or ph2 <= 0:
+            ph2 = 380 if ph2 > 380 else 60
+            pw2 = max(60, int(ph2 * float(W) / D)) if D else 300
+        pcx = 770
+        px2, py2 = pcx - pw2 // 2, _ty0 + max(0, (540 - ph2) // 2)
         d.rounded_rectangle([px2, py2, px2 + pw2, py2 + ph2], radius=8, outline=INK, width=2)
         dim_line(px2, py2 - 36, px2 + pw2, py2 - 36, str(W))
-        dim_line(px2 + pw2 + 36, py2, px2 + pw2 + 36, py2 + ph2, str(D), vertical=True)
-        d.text((540, py2 + ph2 + 10), "俯视图", font=_font(F_LIGHT, 22), fill=LGRAY, anchor="ma")
+        dim_line(px2 + pw2 + 30, py2, px2 + pw2 + 30, py2 + ph2, str(D), vertical=True)
+        d.text((pcx, py2 + ph2 + 14), "俯视图", font=_font(F_LIGHT, 22), fill=LGRAY, anchor="ma")
         d.text((540, 918), "%s  %s" % (cfg.get("brand", ""), cfg.get("model", "")),
                font=_font(F_BOLD, _b4), fill=INK, anchor="mm")
         _dims_txt = "宽 %d mm · 高 %d mm · 深 %d mm" % (W, H, D)
@@ -1317,9 +1330,11 @@ def _wv_img2(cfg, prod, out, tone, ting=False):
            font=_font(F_LIGHT, 26), fill=(110, 118, 130), anchor="lm")
     sp = cfg.get("size_pills") or []
     _fp = _font(F_REG, 23)
-    if sp:
+    if len(sp) >= 2:
         w2 = _wv_pill_r(d, 1020, yb, sp[1], _fp, A)
         _wv_pill_r(d, 1020 - w2 - 12, yb, sp[0], _fp, A)
+    elif len(sp) == 1:
+        _wv_pill_r(d, 1020, yb, sp[0], _fp, A)
     else:
         _wv_pill_r(d, 1020, yb, "以实物为准", _fp, A)
     d.rectangle([60, yb + 78, 1020, yb + 79], fill=A["tint"])
@@ -1462,9 +1477,11 @@ def _wp_img2(cfg, prod, out, tone, ting=False):
            font=_font(F_LIGHT, 26), fill=(110, 118, 130), anchor="lm")
     sp = cfg.get("size_pills") or []
     _fp = _font(F_REG, 23)
-    if sp:
+    if len(sp) >= 2:
         w2 = _wv_pill_r(d, 1020, 936, sp[1], _fp, A)
         _wv_pill_r(d, 1020 - w2 - 12, 936, sp[0], _fp, A)
+    elif len(sp) == 1:
+        _wv_pill_r(d, 1020, 936, sp[0], _fp, A)
     else:
         _wv_pill_r(d, 1020, 936, "以实物为准", _fp, A)
     wm_paper.stamp_save(C, out, 95)
@@ -6040,7 +6057,11 @@ def _build_cfg(info, prod_size_ok=True, mdir=None, ai_dims=None, log=None):
         # 官方尺寸图在场时 AI 读数才权威（ES60H-Q3 图文矛盾实锤）——但 KNOWN_DIMS
         # 是人工多方核实的库值（CS34B2U1=太平洋 760×450×83 实锤），图上没标高时
         # 不许把它清成 None（2026-12-04 尺寸铁律：宽高深三格必须有真数）
-        dims = None
+        # 2026-12-08 聚水潭链实锤：jsh 档案无标签「尺寸mm:760*450*83」被按大小猜成
+        # (宽450,高760,深83)，≠库值 → 这里原样清 None → 三格全空、pill 只剩挖孔单条。
+        # 库里有核实值就用库值顶上（它本来就是多方核实的权威），没库才维持清 None。
+        _kdq = _KNOWN_DIMS.get(model) or _KNOWN_DIMS.get(norm_model(model) or "")
+        dims = list(_kdq) if _kdq else None
     # 2026-12-04 半截尺寸补全（CS34B2U1 铁律实锤：AI 从官方尺寸图只读出宽 760/
     # 深 450 两数，图上没标高——KNOWN_DIMS 多方核实的完整三数（太平洋产品库
     # 760×450×83）在逐位不冲突时补齐缺位；宽深对不上绝不覆盖来源真数。

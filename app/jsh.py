@@ -18,6 +18,7 @@ import json
 import os
 import re
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -78,8 +79,9 @@ def _cookie_header():
 
 # ------------------------------------------------------------------ HTTP 底座
 
-def _req(path, params=None, data=None, headers=None, timeout=30):
-    """带会话 cookie 请求 www.jsh.com。返回 (status, body_bytes)。"""
+def _req(path, params=None, data=None, headers=None, timeout=30, json_data=None):
+    """带会话 cookie 请求 www.jsh.com。返回 (status, body_bytes)。
+    json_data：JSON 请求体；自动带 Authorization: Bearer <token cookie>。"""
     url = path if path.startswith("http") else "https://www.jsh.com" + path
     if params:
         url = url + ("&" if "?" in url else "?") + urllib.parse.urlencode(params)
@@ -87,13 +89,19 @@ def _req(path, params=None, data=None, headers=None, timeout=30):
             "Referer": JSH_GOODS_PAGE,
             "X-Requested-With": "XMLHttpRequest",
             "Accept": "application/json, text/plain, */*"}
-    ck = _cookie_header()
+    cks = cookies_load()
+    ck = "; ".join("%s=%s" % (k, v) for k, v in cks.items())
     if ck:
         hdrs["Cookie"] = ck
+    if cks.get("token"):
+        hdrs["Authorization"] = "Bearer " + str(cks["token"])   # 子应用接口双头要求
     if headers:
         hdrs.update(headers)
     body = None
-    if data is not None:
+    if json_data is not None:
+        body = json.dumps(json_data).encode()
+        hdrs.setdefault("Content-Type", "application/json")
+    elif data is not None:
         body = urllib.parse.urlencode(data).encode()
         hdrs.setdefault("Content-Type", "application/x-www-form-urlencoded")
     req = urllib.request.Request(url, data=body, headers=hdrs)
@@ -122,6 +130,110 @@ def logged_in():
         d = jsh_json("/rest/auth/my-menu", timeout=15)
         return bool(isinstance(d, dict) and (d.get("success") or d.get("data")))
     except Exception:
+        return False
+
+
+# ---------------------------------------------- 纯 HTTP 自动登录（无头，零人工）
+# 2026-12-08 用户令「你就不能直接登录嘛」——链路已实弹打通：
+#   ① c.jsh.com/api/v0/password_check（needSmsVerify=false = 不冒验证码）
+#   ② c.jsh.com/open/login → 用户态
+#   ③ c.jsh.com/open/oauth2/authorize（302 回跳带 code）
+#   ④ www.jsh.com/login/rest/loginByCode → www 侧会话（JSESSIONID+token cookie）
+
+def _login_opener():
+    import http.cookiejar
+    return urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),   # 环境代理会搅局，直连
+        urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+
+def _login_post(op, url, payload, referer):
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers={
+        "Content-Type": "application/json", "Origin": "https://c.jsh.com",
+        "Referer": referer, "User-Agent": _UA})
+    with op.open(req, timeout=30) as r:
+        return json.loads(r.read().decode("utf-8", "replace"))
+
+
+def jsh_http_login(log=None):
+    """账密内置（config.JSH_USER/PASS）无头登录。成功存 cookie 返回 True。"""
+    op = _login_opener()
+    try:
+        d1 = _login_post(op, "https://c.jsh.com/api/v0/password_check",
+                         {"account": JSH_USER, "password": JSH_PASS,
+                          "platform": "WEB"}, "https://c.jsh.com/login")
+        if d1.get("needSmsVerify"):
+            if log:
+                log("聚水潭这次冒了短信验证，自动登录过不去，开窗口人工来")
+            return False
+        d2 = _login_post(op, "https://c.jsh.com/open/login",
+                         {"username": JSH_USER, "password": JSH_PASS,
+                          "platform": "WEB"}, "https://c.jsh.com/login")
+        if not d2.get("id"):
+            if log:
+                log("聚水潭账密登录没过（%s），开窗口人工来"
+                    % (str(d2.get("errorMsg") or d2.get("error"))[:60] or "原因不明"))
+            return False
+        # authorize：跟随 302 拿回调 code
+        code = ""
+        for _ in range(3):
+            try:
+                with op.open(urllib.request.Request(
+                        "https://c.jsh.com/open/oauth2/authorize?scope=base_userinfo"
+                        "&response_type=code&redirect_uri=https%3A%2F%2Fwww.jsh.com"
+                        "%2Flogin-single&client_id=afNGprZVSd2pMyt3e6PWKQ",
+                        headers={"User-Agent": _UA}), timeout=40) as r3:
+                    code = urllib.parse.parse_qs(urllib.parse.urlparse(
+                        r3.url).query).get("code", [""])[0]
+                break
+            except urllib.error.HTTPError as e:
+                loc = e.headers.get("Location") or ""
+                if loc:
+                    code = urllib.parse.parse_qs(urllib.parse.urlparse(
+                        loc).query).get("code", [""])[0]
+                    break
+            except Exception:
+                time.sleep(3)
+        if not code:
+            if log:
+                log("聚水潭 oauth code 没拿到，开窗口人工来")
+            return False
+        # code 换 www 会话（JSON 实测通过；400 时退 form 表单形态再试）
+        d4 = None
+        try:
+            d4 = _login_post(op, "https://www.jsh.com/login/rest/loginByCode",
+                             {"code": code, "captNum": "", "deviceNo": "MAC-CHROME",
+                              "deviceName": "MacBook", "deviceType": "WEB"},
+                             "https://www.jsh.com/login-single")
+        except Exception:
+            body = urllib.parse.urlencode({
+                "code": code, "captNum": "", "deviceNo": "MAC-CHROME",
+                "deviceName": "MacBook", "deviceType": "WEB"}).encode()
+            with op.open(urllib.request.Request(
+                    "https://www.jsh.com/login/rest/loginByCode", data=body,
+                    headers={"Content-Type": "application/x-www-form-urlencoded",
+                             "Referer": "https://www.jsh.com/login-single",
+                             "User-Agent": _UA}), timeout=30) as r4:
+                d4 = json.loads(r4.read().decode("utf-8", "replace"))
+        if not (isinstance(d4, dict) and (d4.get("success") or d4.get("id"))):
+            if log:
+                log("聚水潭 loginByCode 没过，开窗口人工来")
+            return False
+        # cookie 落盘复用
+        jar = [h for h in op.handlers
+               if isinstance(h, urllib.request.HTTPCookieProcessor)][0].cookiejar
+        pairs = {c.name: c.value for c in jar if c.name and c.value}
+        if not pairs.get("token"):
+            if log:
+                log("聚水潭登录 cookie 里没有 token，开窗口人工来")
+            return False
+        cookies_save(pairs, log)
+        if log:
+            log("聚水潭自动登录成功（纯 HTTP，无人工）——会话已存住")
+        return True
+    except Exception as e:
+        if log:
+            log("聚水潭自动登录异常（开窗口人工来）：%s" % e)
         return False
 
 
@@ -263,22 +375,26 @@ def jsh_login_open(log):
 
 
 def ensure_login(log):
-    """保证有可用会话：cookie 活着 → 直接返回 True；死了 → 自动登录。
-    返回 False = 需要人工（窗口已拉起）。"""
+    """保证有可用会话：cookie 活着 → True；死了 → 纯 HTTP 自动登录（账密内置，
+    无人工）；HTTP 链也没过（冒验证码等）才开窗口给用户。"""
     if logged_in():
         return True
     if cookies_load():
         cookies_clear()
-    if jsh_auto_login(log):
+    if jsh_http_login(log):
         return True
-    # 自动登录没过（验证码/表单变了）→ 窗口给用户
+    if jsh_auto_login(log):   # 窗口自动填表兜底（账密一样内置）
+        return True
+    # 都没过 → 窗口给用户（输验证码点登录即可）
     if log:
         log("聚水潭需要人工登录：窗口已打开（输入验证码点登录即可，绑定一次管几天）")
     jsh_login_open(log)
     return False
 
 
-# ------------------------------------------------------------------ 商品端点发现
+# ------------------------------------------------------------------ 商品接口
+# 2026-12-08 端点已从商品子应用 JS（async_4210 路由块）破出并实弹验证，
+# 不再需要运行时发现——列表/详情/说明书资料三件套写死：
 
 def _api_cache_path():
     return wp("jsh_api.json")
@@ -300,162 +416,54 @@ def _save_api_cache(d):
         pass
 
 
+_LIST_PATH = ("/ylh-cloud-service-goods/api/page/goods/goods-item-list"
+              "/search-all-item-list")
+_DETAIL_PATH = ("/ylh-cloud-service-goods/api/page/goods/goods-item"
+                "/get-item-basic-detail")
+_MATERIAL_PATH = ("/ylh-cloud-service-goods/api/page/goods/product-material"
+                  "/get-material-for-product-detail")
+
+
 def discover_goods_api(log):
-    """发现「我的商品」数据端点（登录态下）：
-    child-app-config → pc-goods 子应用入口 → 入口 HTML/JS 里正则提
-    /ylh-cloud-service-goods/... 端点。结果缓存 jsh_api.json。"""
+    """端点已写死（见上），保留函数只为落缓存标记（兼容旧调用方）。"""
     cache = _load_api_cache()
-    if cache.get("list_path") and cache.get("ts", 0) > time.time() - 7 * 86400:
-        return cache
-    try:
-        d = jsh_json("/ylh-cloud-service-base/api/page/app/child-app-config/list",
-                     timeout=30)
-        cfgs = d.get("data") or []
-        if isinstance(cfgs, dict):
-            cfgs = cfgs.get("list") or cfgs.get("records") or []
-        entry = ""
-        for c in cfgs:
-            s = json.dumps(c, ensure_ascii=False)
-            if "pc-goods" in s or "goods" in str(c.get("path") or ""):
-                entry = (str(c.get("entry") or c.get("url") or c.get("index") or "")
-                         or "")
-                if entry:
-                    break
-        if entry and entry.startswith("/"):
-            entry = "https://www.jsh.com" + entry
-        if log:
-            log("聚水潭商品子应用入口：%s" % (entry or "未发现"))
-        if entry:
-            st, body = _req(entry, timeout=40)
-            txt = body.decode("utf-8", "replace")
-            eps = set(re.findall(r'["\'](/ylh-cloud-service-goods/[a-zA-Z0-9/_.-]{4,90})["\']', txt))
-            if not eps:
-                # 入口是 HTML → 再抓它引用的 JS
-                for jsu in re.findall(r'src="([^"]+\.js[^"]*)"', txt)[:8]:
-                    if jsu.startswith("//"):
-                        jsu = "https:" + jsu
-                    elif jsu.startswith("/"):
-                        jsu = "https://www.jsh.com" + jsu
-                    elif not jsu.startswith("http"):
-                        jsu = entry.rsplit("/", 1)[0] + "/" + jsu
-                    try:
-                        _st2, b2 = _req(jsu, timeout=60)
-                        eps |= set(re.findall(
-                            r'["\'](/ylh-cloud-service-goods/[a-zA-Z0-9/_.-]{4,90})["\']',
-                            b2.decode("utf-8", "replace")))
-                    except Exception:
-                        continue
-            if eps:
-                list_path = _pick_list_endpoint(eps, log)
-                cache.update({"ts": time.time(), "entry": entry,
-                              "endpoints": sorted(eps)[:200],
-                              "list_path": list_path})
-                _save_api_cache(cache)
-                if log:
-                    log("聚水潭商品端点已发现：%s（共 %d 个端点入缓存）"
-                        % (list_path, len(eps)))
-                return cache
-    except Exception as e:
-        if log:
-            log("聚水潭端点发现失败（退内置候选）：%s" % e)
-    cache.setdefault("list_path", "")
+    if cache.get("list_path") != _LIST_PATH:
+        cache.update({"ts": time.time(), "list_path": _LIST_PATH,
+                      "detail_path": _DETAIL_PATH,
+                      "material_path": _MATERIAL_PATH,
+                      "how": "async_4210.js 端点表，2026-12-08 实弹验证"})
+        _save_api_cache(cache)
     return cache
 
 
-def _pick_list_endpoint(eps, log):
-    """从发现的端点里挑「商品分页列表」——按命名优先级猜，逐个探测。"""
-    prefer = ("my-goods", "goods/page", "goods/list", "spu/page", "spu/list",
-              "goods/pageList", "product/page", "product/list", "page/list")
-    cands = sorted(eps)
-    for kw in prefer:
-        for e in cands:
-            if kw in e.lower():
-                return e
-    return cands[0] if cands else ""
+def _jsh_post(path, payload, timeout=30):
+    st, raw = _req(path, json_data=payload, timeout=timeout)
+    try:
+        d = json.loads(raw.decode("utf-8", "replace"))
+    except Exception:
+        raise JshAuthError("响应不是 JSON（HTTP %d）" % st)
+    if st == 401 or (isinstance(d, dict) and (
+            d.get("code") == 401 or "未登录" in str(d.get("errorMsg") or ""))):
+        raise JshAuthError("聚水潭会话失效")
+    return d
 
 
-_LIST_CANDIDATES = [
-    "/ylh-cloud-service-goods/api/page/goods/page",
-    "/ylh-cloud-service-goods/api/page/goods/list",
-    "/ylh-cloud-service-goods/api/goods/page",
-    "/ylh-cloud-service-goods/api/page/spu/page",
-    "/ylh-cloud-service-goods/rest/goods/page",
-]
+def _search_items(model, rows=50, log=None):
+    """我的商品按型号/名称搜（codeOrName）。返回行数组；接口报错抛异常。"""
+    d = _jsh_post(_LIST_PATH, {"codeOrName": model, "brandIds": None,
+                               "productGroupCodes": None, "itemStatus": None,
+                               "sourceType": None, "page": 1, "rows": rows})
+    if not (isinstance(d, dict) and d.get("success")):
+        raise JshAuthError(str((d or {}).get("errorMsg") or "商品列表查询失败")[:80])
+    return (d.get("data") or {}).get("list") or []
 
 
-def _goods_api_candidates(log):
-    cache = _load_api_cache()
-    out = []
-    lp = cache.get("list_path") or ""
-    if lp:
-        out.append(lp)
-    out.extend(_LIST_CANDIDATES)
-    for e in (cache.get("endpoints") or []):
-        if e not in out and ("goods" in e or "spu" in e or "product" in e):
-            out.append(e)
-    return out
-
-
-def _looks_like_goods_rows(d):
-    """响应像不像「商品分页列表」：有 records/list/rows 数组且元素含名称/编码类字段。"""
-    if not isinstance(d, dict):
-        return False
-    data = d.get("data") if isinstance(d.get("data"), dict) else d
-    for k in ("records", "list", "rows", "result", "content"):
-        arr = data.get(k) if isinstance(data, dict) else None
-        if isinstance(arr, list) and arr:
-            it = arr[0]
-            if isinstance(it, dict) and any(
-                    key in it for key in ("name", "goodsName", "productName",
-                                          "skuName", "title", "code", "goodsCode")):
-                return True
-    return False
-
-
-def _extract_rows(d):
-    data = d.get("data") if isinstance(d.get("data"), dict) else d
-    if not isinstance(data, dict):
-        return []
-    for k in ("records", "list", "rows", "result", "content"):
-        arr = data.get(k)
-        if isinstance(arr, list):
-            return arr
-    return []
-
-
-def _try_goods_list(model, log):
-    """逐候选端点探测商品列表，命中返回行数组。搜索词=型号。"""
-    cands = _goods_api_candidates(log)
-    for path in cands[:12]:
-        for method in ("post", "get"):
-            try:
-                if method == "post":
-                    body = json.dumps({
-                        "page": 1, "pageSize": 30, "pageNum": 1, "current": 1,
-                        "size": 30, "keyword": model, "name": model,
-                        "searchKey": model,
-                    }).encode()
-                    st, raw = _req(path, data=body, headers={
-                        "Content-Type": "application/json"}, timeout=30)
-                    d = json.loads(raw.decode("utf-8", "replace"))
-                else:
-                    d = jsh_json(path, params={"keyword": model, "name": model,
-                                               "page": 1, "pageSize": 30}, timeout=30)
-                if isinstance(d, dict) and (d.get("success") in (True, None)) \
-                        and _looks_like_goods_rows(d):
-                    rows = _extract_rows(d)
-                    if log:
-                        log("聚水潭商品列表端点命中：%s（%d 行）" % (path, len(rows)))
-                    cache = _load_api_cache()
-                    cache["list_path"] = path
-                    cache["ts"] = time.time()
-                    _save_api_cache(cache)
-                    return rows
-            except JshAuthError:
-                raise
-            except Exception:
-                continue
-    return None
+def _item_detail(item_id):
+    """商品详情（图组/参数属性/说明书全在这）。"""
+    d = _jsh_post(_DETAIL_PATH, {"itemId": item_id})
+    if isinstance(d, dict) and d.get("success"):
+        return d.get("data") or {}
+    return {}
 
 
 # ------------------------------------------------------------------ 商品匹配与解析
@@ -470,92 +478,121 @@ def _row_texts(row):
 
 
 def find_product(model, log):
-    """在聚水潭「我的商品」里找型号。返回匹配行 dict；没绑定/失效抛 JshAuthError。"""
-    rows = _try_goods_list(model, log)
-    if rows is None:
-        raise JshAuthError("商品列表端点没探通（需要在软件里重新绑定聚水潭）")
+    """在聚水潭「我的商品」里找型号。返回匹配行 dict；会话失效抛 JshAuthError。"""
+    rows = _search_items(model, log=log)
     nm = str(model or "").strip().upper()
     best = None
     for row in rows:
+        im = str(row.get("itemModel") or "").strip().upper()
+        if im == nm:            # 型号字段精确命中优先
+            return row
         txt = _row_texts(row).upper()
-        if nm in txt:
-            # 编码/名称精确含全型号的优先
-            exact = any(nm == str(row.get(k) or "").strip().upper()
-                        for k in row.keys())
-            if exact:
-                return row
+        if nm in txt or nm in str(row.get("itemName") or "").upper():
             best = best or row
     return best
 
 
+def _attrs_to_props(det):
+    """详情里的属性组（otherAttrs/attributes 形如 name+values[].valueName）→ 参数行。"""
+    out = []
+    groups = list(det.get("otherAttrs") or [])
+    if isinstance(det.get("attributes"), list):
+        groups += det["attributes"]
+    for grp in groups:
+        try:
+            name = str(grp.get("name") or "").strip()
+            vals = [str(v.get("valueName") or "").strip()
+                    for v in (grp.get("values") or [])]
+            vals = [v for v in vals if v]
+            if name and vals:
+                out.append((name, "、".join(vals)))
+        except Exception:
+            continue
+    return out
+
+
+def _manuals(det, log=None):
+    """说明书：详情 pdfInstructions + 资料接口 pdfs/edoc → [(文件名, url)]。"""
+    out = []
+
+    def _add(fn, u):
+        u = str(u or "")
+        if u.startswith("http"):
+            out.append((str(fn or "说明书"), u))
+
+    pi = det.get("pdfInstructions")
+    if isinstance(pi, list):
+        for it in pi:
+            if isinstance(it, dict):
+                _add(it.get("fileName") or it.get("name"), it.get("fileUrl") or it.get("url"))
+            elif isinstance(it, str):
+                _add("说明书", it)
+    elif isinstance(pi, str) and pi.startswith("http"):
+        _add("说明书", pi)
+    try:
+        pc = str(det.get("productCode") or "").strip()
+        if pc:
+            d = jsh_json(_MATERIAL_PATH, params={"productCode": pc}, timeout=30)
+            md = d.get("data") or {}
+            for it in (md.get("pdfs") or []):
+                _add(it.get("fileName"), it.get("fileUrl"))
+            for it in (md.get("edoc") or []):
+                _add(it.get("fileName"), it.get("fileUrl"))
+    except Exception as e:
+        if log:
+            log("聚水潭资料接口没取到（不影响图/参数）：%s" % e)
+    # 去重按 url
+    seen, uniq = set(), []
+    for fn, u in out:
+        if u not in seen:
+            seen.add(u)
+            uniq.append((fn, u))
+    return uniq
+
+
 def gather(model, log):
     """聚水潭商品抓取主入口（对齐 fetch_official 返回形态）。
-    返回 (info, img_urls)；info 含 brand/title/props/cat/selling。
-    端点没探通/没登录抛 JshAuthError；没命中型号返回 (None, [])。"""
+    返回 (info, img_urls)；info 含 brand/title/cat/props/manual，
+    img_urls 是 [(url, 来源标签)]。会话失效抛 JshAuthError；没命中返回 (None, [])。"""
     row = find_product(model, log)
     if not row:
         if log:
             log("聚水潭商品里没有「%s」" % model)
         return None, []
+    iid = row.get("itemId") or row.get("itemSkuId")
+    det = _item_detail(iid) if iid else {}
     if log:
-        log("聚水潭命中商品：%s" % (_row_texts(row)[:80] or "（详情见编码）"))
-    info = {"model": model, "source": "聚水潭商品档案", "props": []}
+        log("聚水潭命中商品：%s（itemId=%s，详情字段 %d 个）"
+            % (row.get("itemName") or model, iid, len(det)))
+    info = {"model": str(row.get("itemModel") or model),
+            "source": "聚水潭商品档案", "props": []}
+    # 图：详情 pictureDtoList（全量图组）+ 行 majorPicture
     img_urls = []
-    name = ""
-    code = ""
-    for k, v in row.items():
-        kl = str(k).lower()
-        v = str(v or "").strip()
-        if not v:
-            continue
-        if kl in ("name", "goodsname", "productname", "titile", "title", "spuname"):
-            name = name or v
-        elif kl in ("code", "goodscode", "productcode", "skucode", "editorcode"):
-            code = code or v
-        elif isinstance(v, str) and v.startswith("http") and re.search(
-                r"\.(jpg|jpeg|png|webp)(\?|$)", v.lower()):
-            img_urls.append((v, "聚水潭"))
-    # 分类→品类（对齐蓝底口径用词）
-    cat = str(row.get("categoryName") or row.get("category") or
-              row.get("productGroupName") or "").strip()
+    for p in (det.get("pictureDtoList") or []):
+        u = str((p or {}).get("pictureUrl") or "")
+        if u.startswith("http"):
+            img_urls.append((u, "聚水潭"))
+    mp = str(row.get("majorPicture") or "")
+    if mp.startswith("http") and not any(u == mp for u, _t in img_urls):
+        img_urls.append((mp, "聚水潭"))
+    # 参数：详情属性组（安装类型/灶眼数量/点火方式……自家档案，不算编造）
+    info["props"] = _attrs_to_props(det)
+    # 品类/品牌/标题（对齐蓝底口径：取末级品类名）
+    cat = (str(row.get("productGroupName") or "").strip()
+           or str(det.get("cidName") or "").strip()
+           or str(det.get("categoryName") or "").strip())
     if cat:
         info["cat"] = cat.split("/")[-1].split("-")[-1].strip()
-    info["brand"] = str(row.get("brand") or row.get("brandName") or "").strip()
-    info["title"] = name or ("%s %s" % (info["brand"], model)).strip()
-    # 参数：商品行的标量字段当参数行（键值对都来自自家商品档案，不算编造）。
-    # 2026-12-08 实测补丁：name/code/brand/分类/图片数组这些已单独用的键不重复进
-    # 参数；list/dict 值（图片组等）整个跳过——mock 实锤 picUrls 字符串化上卡。
-    _SKIP_KEYS = {"id", "tenantId", "createTime", "modifyTime", "createUid",
-                  "modifyUid", "status", "delFlag", "tenant", "version",
-                  "name", "goodsName", "productName", "skuName", "title",
-                  "code", "goodsCode", "productCode", "skuCode", "editorCode",
-                  "brand", "brandName", "categoryName", "category",
-                  "productGroupName", "picUrls", "pics", "images", "picList",
-                  "pic", "img", "logo", "cover"}
-    for k, v in row.items():
-        if str(k) in _SKIP_KEYS:
-            continue
-        if isinstance(v, (list, tuple, dict)):
-            continue
-        v = str(v or "").strip()
-        if not v or len(v) > 120:
-            continue
-        if v.startswith("http"):
-            continue
-        info["props"].append((str(k), v))
-    # 图片：行里若有图片数组字段（picUrls/images/picList），展开
-    for k, v in row.items():
-        if isinstance(v, list):
-            for it in v:
-                u = ""
-                if isinstance(it, str):
-                    u = it
-                elif isinstance(it, dict):
-                    u = str(it.get("url") or it.get("picUrl") or
-                            it.get("imgUrl") or it.get("path") or "")
-                if u.startswith("http") and re.search(
-                        r"\.(jpg|jpeg|png|webp)(\?|$)", u.lower()):
-                    img_urls.append((u, "聚水潭"))
+    info["brand"] = (str(row.get("brandName") or "").strip()
+                     or str(det.get("brandName") or "").strip())
+    info["title"] = (str(row.get("itemName") or "").strip()
+                     or "%s %s" % (info["brand"], model)).strip()
+    # 说明书（PDF/电子说明书），随 info 带回（kitset 可记日志/留扩展）
+    mans = _manuals(det, log)
+    if mans:
+        info["manual"] = mans
+        if log:
+            log("聚水潭说明书 %d 份：%s" % (len(mans), mans[0][0]))
     if log:
         log("聚水潭商品：参数 %d 条，图 %d 张" % (len(info["props"]), len(img_urls)))
     return info, img_urls

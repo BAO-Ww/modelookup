@@ -907,6 +907,28 @@ function extStockFree(it){
 }
 /* 已发布型号按发布类型的剩余可售（2026-10-09 从 pubStockWarn 抽出来，筛选「没库存」也要用）：
    正品发布看非样机/非次品仓的可用量，样机发布看样机仓；库存里查不到返回 -1（也当没库存提醒） */
+/* 2026-12-08 用户令「滞销和样机的库存，组织只取隆阳的，皓群还是皓群的」：
+   滞销/样机卡的库存只数隆阳组织（深圳市隆阳电器有限公司）的仓；
+   皓群组织（广州皓群电器有限公司）的仓不并进隆阳主数，单独立牌标「皓群」。
+   隆顺/二十五号等其他组织也不进隆阳主数（悬浮卡/溯源大表照旧全量可查）。
+   组织缺失（旧缓存）按仓名兜底：含「皓群」归皓群，其余归隆阳（与成本口径同款）。 */
+var LY_ORG = '深圳市隆阳电器有限公司';
+var HQ_ORG = '广州皓群电器有限公司';
+function isLsCard(it){
+  return !!(it && it.k && (String(it.k).indexOf('l') >= 0 || String(it.k).indexOf('s') >= 0));
+}
+function lsStockSplit(live){
+  var r = { ly: [], hq: [], other: [] };
+  if (!live || !live.whs || !live.whs.length) return r;
+  live.whs.forEach(function(x){
+    var o = String(x && x.o || ''), w = String(x && x.w || '');
+    if (o.indexOf(LY_ORG) >= 0) r.ly.push(x);
+    else if (o.indexOf(HQ_ORG) >= 0 || (!o && w.indexOf('皓群') >= 0)) r.hq.push(x);
+    else if (!o) r.ly.push(x);
+    else r.other.push(x);
+  });
+  return r;
+}
 function pubLeftOf(mo, kind, name, code){
   /* 豁免名单（货源 HM夏 / 美的 / 容声 / 科沃斯）恒有货——用友里查不到不算数 */
   for (var _xi = 0; _xi < ALL.length; _xi++){
@@ -920,7 +942,17 @@ function pubLeftOf(mo, kind, name, code){
      （更早的误报反例 JSQ25：型号在用友有货但躺在别的仓——那会儿只数非样机非次品仓
        才漏的，现在直接用全仓可用量，不会重蹈） */
   var live = stockOf(mo, name, code);
-  if (live) return isNum(live.a) ? Math.round(live.a) : 0;
+  if (live){
+    /* 2026-12-08 用户令：滞销/样机只数隆阳组织库存（皓群还是皓群的，不并进来） */
+    var _itp = null;
+    for (var _ip = 0; _ip < ALL.length; _ip++){ if (ALL[_ip].mo === mo){ _itp = ALL[_ip]; break; } }
+    if (isLsCard(_itp)){
+      var _sp = lsStockSplit(live), _sum = 0;
+      _sp.ly.forEach(function(x){ _sum += (+x.n || 0); });
+      return Math.round(_sum);
+    }
+    return isNum(live.a) ? Math.round(live.a) : 0;
+  }
   if (STOCKDATA && STOCKDATA.stock && Object.keys(STOCKDATA.stock).length) return 0;
   var it = null;
   for (var i = 0; i < ALL.length; i++){ if (ALL[i].mo === mo){ it = ALL[i]; break; } }
@@ -4094,7 +4126,24 @@ function renderItem(it){
     var LIVE_CLS = { '正品仓': 'ok', '样机仓': 'sky', '次品仓': 'bad',
                      '机壳仓': 'mute', '特价仓': 'warn', '待送仓': 'warn' };
     var whs = live.whs || [];
-    if (whs.length){
+    /* 2026-12-08 用户令：滞销/样机卡库存只出隆阳组织的仓；皓群组织的仓单独立牌
+       标「皓群」（皓群还是皓群的），隆顺/二十五号等其他组织不出卡（溯源里可查全量） */
+    var _ls = isLsCard(it) ? lsStockSplit(live) : null;
+    if (_ls && (_ls.ly.length || _ls.hq.length)){
+      var WMAX = 4;
+      var _pool = _ls.ly.concat(_ls.hq);
+      for (var wi = 0; wi < _pool.length && wi < WMAX; wi++){
+        var wx = _pool[wi];
+        var _isHq = wi >= _ls.ly.length;
+        var _tag = _isHq ? ('皓群' + (wx.t ? '·' + wx.t : ''))
+                         : (wx.t || '');
+        liveHTML += '<span class="pill wh' + (LIVE_CLS[wx.t] ? ' ' + LIVE_CLS[wx.t] : '') + '"' + _scAttr + '>'
+                  + esc(wx.w) + (_tag ? '<em>' + esc(_tag) + '</em>' : '') + '<b>' + Math.round(wx.n) + '</b></span> ';
+      }
+      if (_pool.length > WMAX){
+        liveHTML += '<span class="pill whmore"' + _scAttr + '>等 ' + _pool.length + ' 个仓</span>';
+      }
+    } else if (whs.length && !_ls){
       /* 2026-11-21 用户令「这样显示我不好看」：原生 title 气泡换行被吞，去掉——
          悬浮明细走自绘悬浮卡（document 层，openStockTrace 下方），点击仍弹溯源大表 */
       var WMAX = 4;
