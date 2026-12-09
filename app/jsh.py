@@ -585,7 +585,10 @@ def gather(model, log):
             % (row.get("itemName") or model, iid, len(det)))
     info = {"model": str(row.get("itemModel") or model),
             "source": "聚水潭商品档案", "props": []}
-    # 图：详情 pictureDtoList（全量图组）+ 行 majorPicture
+    # 图：详情 pictureDtoList（全量图组）+ 行 majorPicture + 商品介绍图（2026-12-09
+    # 用户令「介绍图还有尺寸图啊，一并全部下载下来啊」：sellerItemDescribeDtoList 的
+    # describePc/describeH5 是商品详情长图 HTML——海尔素材库 obs-cpzx 图，里面就是
+    # 尺寸和参数那张官方介绍图。提取 <img src> 全部进候选，尺寸图不再只能自动画。
     img_urls = []
     for p in (det.get("pictureDtoList") or []):
         u = str((p or {}).get("pictureUrl") or "")
@@ -594,8 +597,39 @@ def gather(model, log):
     mp = str(row.get("majorPicture") or "")
     if mp.startswith("http") and not any(u == mp for u, _t in img_urls):
         img_urls.append((mp, "聚水潭"))
+    _desc_n = 0
+    for _dv in (det.get("sellerItemDescribeDtoList") or []):
+        if not isinstance(_dv, dict):
+            continue
+        for _hk in ("describePc", "describeH5"):
+            for _mu in re.findall(r'<img[^>]+src=["\']([^"\']+)["\']',
+                                  str(_dv.get(_hk) or "")):
+                _mu = _mu.strip()
+                if _mu.startswith("http") and not any(u == _mu for u, _t in img_urls):
+                    img_urls.append((_mu, "聚水潭"))
+                    _desc_n += 1
+    if _desc_n and log:
+        log("聚水潭介绍图 %d 张（含官方尺寸图）一并进候选" % _desc_n)
     # 参数：详情属性组（安装类型/灶眼数量/点火方式……自家档案，不算编造）
     info["props"] = _attrs_to_props(det)
+    # 权威三围（2026-12-09 实锤：BCD-473WGHSS9DG9U1 说明书数值表 OCR 串值
+    # 833×1900×790，聚水潭档案 itemWidth/Length/Height=830/647/1775 才是真值——
+    # 与官方尺寸图 830×1775×647 逐位一致）。插成带标签行（宽*高*深）→
+    # kitset._parse_dims 带标签键优先对号，img_4 三围与参数图不再吃 OCR 串值。
+    try:
+        _w, _h, _d = (float(det.get("itemWidth") or 0),
+                      float(det.get("itemHeight") or 0),
+                      float(det.get("itemLength") or 0))
+        if _w > 0 and _h > 0 and _d > 0:
+            _dims_row = ("外形尺寸(宽*高*深)mm",
+                         "%d*%d*%d" % (round(_w), round(_h), round(_d)))
+            info["props"] = [_dims_row] + [p for p in info["props"]
+                                           if not ("尺寸" in str(p[0]) and "外形" in str(p[0]))]
+            if log:
+                log("聚水潭权威三围：宽%d×高%d×深%d mm（官方尺寸图同值）"
+                    % (round(_w), round(_h), round(_d)))
+    except Exception:
+        pass
     # 品类/品牌/标题（对齐蓝底口径：取末级品类名）
     cat = (str(row.get("productGroupName") or "").strip()
            or str(det.get("cidName") or "").strip()
