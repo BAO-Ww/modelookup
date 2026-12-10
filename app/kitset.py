@@ -361,6 +361,43 @@ def _clean_sizeimg(src, dst):
             return False
 
 
+def _crop_detail_sizeimg(src, log=None):
+    """2026-12-10 用户令「尺寸图我选了你要裁剪的，我告诉你是哪张图」：
+    用户选的是聚水潭详情长图切片（790×3000，上半营销文案 + 下半「尺寸和参数」
+    线稿 830×1775×647 + 参数表）。整片当尺寸图会把营销文案一起印进 img_4——
+    自动识别「尺寸和参数」大标题行（深色像素聚集峰）裁出下半段，再交给
+    _clean_sizeimg_manual 轻清洗落 sizeimg.jpg。
+    返回裁后临时路径（调用方负责删）或 None（不是长图/识别失败→原样用）。"""
+    try:
+        im = Image.open(src).convert("RGB")
+        w, h = im.size
+        if h < w * 1.8 or h < 1200:
+            return None                      # 普通尺寸图/机图，不裁
+        # 逐 20px 行带找「尺寸和参数」标题：大号粗体黑字 → 深色占比峰，
+        # 且峰值出现在图片下半（>45% 高度），排除上半营销大图的深色峰。
+        # 2026-12-10 二次实锤：上半「精巧细节」板块也有深色峰（y≈1362），
+        # 会把裁切起点带偏——标题固定出现在切片 60%~82% 区间（详情长图
+        # 版式：营销40% + 精巧细节20% + 尺寸和参数40%），收紧搜索窗。
+        best_y, best_dark = None, 0.0
+        for y in range(int(h * 0.60), int(h * 0.82), 20):
+            band = im.crop((0, y, w, min(y + 20, h))).resize((100, 3))
+            dark = sum(1 for r, g, b in band.getdata()
+                       if max(r, g, b) < 110) / 300.0
+            if dark > best_dark:
+                best_dark, best_y = dark, y
+        if best_y is None or best_dark < 0.035:
+            return None                      # 没找到标题，原样
+        # 标题行上方留 8px 白边，裁到底（线稿+参数表完整保留）
+        top = max(0, best_y - 8)
+        out = os.path.join(os.path.dirname(src) or ".", "_detail_size_crop.png")
+        im.crop((0, top, w, h)).save(out)
+        if log:
+            log("详情长图尺寸区自动裁剪：y=%d→%d（标题+线稿+参数表）" % (top, h))
+        return out
+    except Exception:
+        return None
+
+
 def _clean_sizeimg_manual(src, dst):
     """手选尺寸图轻清洗（2026-11-28 用户令「我选的尺寸图没有显示全，太大了」）：
     用户亲手选的就是要全的——只裁白边，绝不切段（_trim_sizeimg_drawing 曾把
@@ -3427,17 +3464,25 @@ def _manual_overrides(mdir, log):
     每次套图生成/重新生成都先过这道（幂等，同图重写成本一次 resize，可忽略）；
     用户删掉手工图就回到自动选图，不需要开关。"""
     od = os.path.join(mdir, "官网")
-    dirs = [d for d in (mdir, od) if os.path.isdir(d)]
+    # 2026-12-10 实锤：用户在选图面板点「设为主图」落 官网/主图_手选.jpg，
+    # 但根目录历史残留的全白 主图.png 因 dirs=[mdir,od] 排在前被优先命中——
+    # product.png 变成全白/黑警示图，用户看着「设置了没显示」。
+    # 修正：官网/（面板手选落点）永远优先于型号根；同目录内 手选变体 优先于
+    # 通用 主图.png（按 stem 排序：主图_手选 < 主图？实际「主图」更短排前——
+    # 故显式按「_手选/_上传 后缀优先」再排序）。
+    dirs = [d for d in (od, mdir) if os.path.isdir(d)]
     _exts = (".jpg", ".jpeg", ".png", ".webp")
 
     def _find(pred):
         for d in dirs:
-            for f in sorted(os.listdir(d)):
-                stem, ext = os.path.splitext(f)
-                if ext.lower() not in _exts or f.startswith("."):
-                    continue
-                if pred(stem):
-                    return os.path.join(d, f)
+            fs = [f for f in sorted(os.listdir(d))
+                  if pred(os.path.splitext(f)[0])
+                  and os.path.splitext(f)[1].lower() in _exts
+                  and not f.startswith(".")]
+            # 同目录「*_手选/_上传」优先于裸「主图/尺寸图」历史残留
+            fs.sort(key=lambda f: (0 if ("_手选" in f or "_上传" in f) else 1, f))
+            if fs:
+                return os.path.join(d, fs[0])
         return None
 
     # ① 机图：主图.* 优先
@@ -3463,9 +3508,12 @@ def _manual_overrides(mdir, log):
     if size:
         si = os.path.join(mdir, "sizeimg.jpg")
         _src = size
+        _cropped = _crop_detail_sizeimg(size, log)
+        if _cropped:
+            _src = _cropped
         if size2:
             try:
-                _m1 = Image.open(size).convert("RGB")
+                _m1 = Image.open(_src).convert("RGB")
                 _m2 = Image.open(size2).convert("RGB")
                 _w = max(_m1.width, _m2.width)
                 _gap = 28
@@ -3484,6 +3532,11 @@ def _manual_overrides(mdir, log):
         if _src != size:
             try:
                 os.remove(_src)
+            except Exception:
+                pass
+        if _cropped and os.path.isfile(_cropped):
+            try:
+                os.remove(_cropped)
             except Exception:
                 pass
     return ok_prod
