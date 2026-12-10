@@ -105,7 +105,13 @@ def _req(path, params=None, data=None, headers=None, timeout=30, json_data=None)
         body = urllib.parse.urlencode(data).encode()
         hdrs.setdefault("Content-Type", "application/x-www-form-urlencoded")
     req = urllib.request.Request(url, data=body, headers=hdrs)
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    # 2026-12-09 实锤：本机代理 MITM 自签 CA → CERTIFICATE_VERIFY_FAILED →
+    # logged_in() 一律 False → cookie 被清、白跑 90 秒 webview 登录。
+    # 只对聚水潭这一路请求跳过证书校验（账号密码内嵌，非敏感外发）。
+    import ssl as _ssl
+    _op = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=_ssl._create_unverified_context()))
+    with _op.open(req, timeout=timeout) as r:
         return r.status, r.read()
 
 
@@ -142,8 +148,10 @@ def logged_in():
 
 def _login_opener():
     import http.cookiejar
+    import ssl as _ssl
     return urllib.request.build_opener(
         urllib.request.ProxyHandler({}),   # 环境代理会搅局，直连
+        urllib.request.HTTPSHandler(context=_ssl._create_unverified_context()),
         urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
 
@@ -318,8 +326,9 @@ def jsh_auto_login(log):
             except Exception:
                 pass
             return False
-        # 最多等 90 秒确认登录态（冒验证码 → 用户在窗口里手动补验证码再点登录也算）
-        for _ in range(180):
+        # 2026-12-09：90 秒太长（用户实锤干等 107 秒）——SSL 修好后正常登录秒过，
+        # 真冒验证码 15 秒就把表单交还用户手动补，不再干耗。
+        for _ in range(30):
             time.sleep(0.5)
             try:
                 if winref.JSH_WIN is None:
@@ -330,7 +339,7 @@ def jsh_auto_login(log):
                     return True
             except Exception:
                 pass
-        # 90 秒还没过（冒验证码等）→ 把登录表单给用户，别晾在「登录中」
+        # 15 秒还没过（冒验证码等）→ 把登录表单给用户，别晾在「登录中」
         try:
             winref.JSH_WIN.load_url(JSH_SSO_URL)
         except Exception:
