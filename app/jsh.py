@@ -52,6 +52,10 @@ def cookies_save(pairs, log=None):
     except Exception as e:
         if log:
             log("聚水潭 cookie 存盘失败：%s" % e)
+        return
+    # 2026-12-10 用户令「像用友一样云上登录」：会话落盘即上云共享（best-effort，
+    # 非管理号/没登录云端时 worker 403，静默跳过绝不影响本地链）。
+    cookies_cloud_push(log)
 
 
 def cookies_load():
@@ -71,6 +75,65 @@ def cookies_clear(log=None):
             log("已清除聚水潭会话")
     except Exception:
         pass
+
+
+def cookies_cloud_push(log=None):
+    """本地聚水潭会话上云共享（2026-12-10 用户令「像用友一样云上登录」：管理号
+    登一次全员共用，其他机器抓取时自动拉云端会话，不再各自冒短信）。
+    best-effort：没登录态/非管理号/网络不通一律静默跳过，绝不影响本地链。"""
+    try:
+        import cloud as _cl
+        ck = cookies_load()
+        if not ck:
+            return False
+        d, err = _cl.cloud_req("/jshck", method="POST", obj={"ck": ck})
+        if isinstance(d, dict) and d.get("ok"):
+            if log:
+                log("聚水潭会话已上云（其他机器自动共享，绑定一次全员管用）")
+            return True
+        if log and isinstance(d, dict) and d.get("msg"):
+            log("聚水潭会话上云跳过：%s" % d.get("msg"))
+        return False
+    except Exception:
+        return False
+
+
+def cookies_cloud_pull(log=None):
+    """拉云端共享聚水潭会话到本地（本地会话死了先试这条路，不开窗不冒短信）。
+    云端没有/结构不对 → False（调用方继续走本地自动登录）。"""
+    try:
+        import cloud as _cl
+        d, err = _cl.cloud_req("/jshck", method="GET")
+        ck = (d or {}).get("ck") if isinstance(d, dict) else None
+        if not (isinstance(ck, dict) and ck.get("token")):
+            return False
+        try:
+            with io.open(_ck_path(), "w", encoding="utf-8") as f:
+                json.dump({"ts": time.strftime("%m-%d %H:%M") + " 云端共享",
+                           "cookies": ck}, f, ensure_ascii=False)
+        except Exception:
+            return False
+        if log:
+            log("已从云端拉取聚水潭共享会话（%d 个 cookie）" % len(ck))
+        return True
+    except Exception:
+        return False
+
+
+def bound():
+    """本机是否走聚水潭体系（2026-12-10 用户令「抓取只抓聚水潭」的唯一源闸）：
+    本地有会话文件，或云端有共享会话（哪怕本机还没拉过）→ 已绑定。
+    完全没绑定聚水潭的机器维持旧链（官网/说明书保底）。"""
+    if cookies_load():
+        return True
+    try:
+        import cloud as _cl
+        d, err = _cl.cloud_req("/jshck", method="GET")
+        if isinstance(d, dict) and d.get("ok") and d.get("ck"):
+            return True
+    except Exception:
+        pass
+    return False
 
 
 def _cookie_header():
@@ -396,19 +459,29 @@ def jsh_login_open(log):
 
 
 def ensure_login(log):
-    """保证有可用会话：cookie 活着 → True；死了 → 纯 HTTP 自动登录（账密内置，
-    无人工）；HTTP 链也没过（冒验证码等）才开窗口给用户。"""
+    """保证有可用会话：cookie 活着 → True；死了先拉云端共享会话（管理号登一次
+    全员共用，2026-12-10 用户令「像用友一样云上登录」，不开窗不冒短信）；云端没有
+    → 纯 HTTP 自动登录（账密内置，无人工）；HTTP 链也没过（冒验证码等）才开窗口。"""
     if logged_in():
         return True
     if cookies_load():
         cookies_clear()
+    # 2026-12-10 云端共享会话：其他机器本地会话失效时直接拉管理号上云的那份
+    if cookies_cloud_pull(log) and logged_in():
+        if log:
+            log("聚水潭会话已从云端恢复（共享会话生效，无需登录）")
+        try:
+            discover_goods_api(log)
+        except Exception:
+            pass
+        return True
     if jsh_http_login(log):
         return True
     if jsh_auto_login(log):   # 窗口自动填表兜底（账密一样内置）
         return True
     # 都没过 → 窗口给用户（输验证码点登录即可）
     if log:
-        log("聚水潭需要人工登录：窗口已打开（输入验证码点登录即可，绑定一次管几天）")
+        log("聚水潭需要人工登录：窗口已打开（输入验证码点登录即可，绑定一次全员管用）")
     jsh_login_open(log)
     return False
 

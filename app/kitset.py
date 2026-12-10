@@ -2039,6 +2039,7 @@ def _gather_info(model, log, force=0):
     # 商品档案拿。未绑定/会话失效自动登录（账密内置），冒验证码才要人工（窗口已
     # 拉起，用户输完点登录即可）；聚水潭没抓到时退旧链出图，绝不空手。
     _jsh_hit = False
+    _jsh_err = None
     try:
         import jsh as _jsh
         if not _jsh.logged_in():
@@ -2063,8 +2064,9 @@ def _gather_info(model, log, force=0):
         for u, tag in (jimgs or []):
             imgs.append((u, "聚水潭"))
     except Exception as e:
+        _jsh_err = e
         if log:
-            log("聚水潭源没抓到（退旧链出图）：%s" % e)
+            log("聚水潭源没抓到：%s" % e)
     if _jsh_hit:
         # 聚水潭已给参数+图：跳过官网层（不再抓官网——用户令「全部不要旧的」），
         # 说明书站只补尺寸线稿（官方尺寸源头仍只在说明书）。
@@ -2087,6 +2089,21 @@ def _gather_info(model, log, force=0):
         if book and book.get("imgs"):
             imgs.extend([(u, "说明书") for u in book["imgs"] if u])
         return info, imgs
+    # 2026-12-10 用户令「抓取只抓聚水潭（jsh.com/巨商汇）」：绑定过聚水潭的机器
+    # 绝不退官网/说明书/欣盛旧链——登录失效或型号未收录就停下提示登录，绝不静默
+    # 换源（今天实锤：聚水潭被短信卡住 → 静默退说明书 → 权威三围丢了三格全空）。
+    # 12-08「绝不空手」口径只保留给完全没绑定聚水潭的机器。
+    if _jsh_err is not None:
+        try:
+            import jsh as _jsh_b
+            _is_bound = _jsh_b.bound()
+        except Exception:
+            _is_bound = False
+        if _is_bound:
+            raise RuntimeError(
+                "聚水潭是唯一商品源：本次没抓到（%s）——请先完成聚水潭登录"
+                "（窗口已打开就输验证码点登录），按用户令不退官网/说明书旧链"
+                % (_jsh_err or "型号未收录"))
     # force=1（完整重出）时官网层
     # 强制重抓——官网/ 目录里躺着的可能是旧链错位图（说明书示意图，srcmap 来源≠官网），
     # _src_has 只看「目录里有图」会误判官网已抓、官网参数（含能效等级）永远进不来。

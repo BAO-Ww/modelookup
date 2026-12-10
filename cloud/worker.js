@@ -1807,6 +1807,24 @@ async function route(request, env, path, ctx) {
     return J({ ok: true, natf: natf });
   }
 
+  // ---------- 聚水潭共享会话（2026-12-10 用户令「像用友一样云上登录」） ----------
+  // 管理号登一次聚水潭，会话 cookie 上云；其他机器抓取时先拉云端会话，不再各自
+  // 冒短信验证。GET 全员可读（子机器拉会话用）；POST 仅管理号（登录成功即上云）。
+  if (path === "/jshck" && request.method === "GET") {
+    return J({ ok: true, ck: await d1Get(env, "jsh_ck", null) });
+  }
+  if (path === "/jshck" && request.method === "POST") {
+    if (!who || !usersGate[who] || usersGate[who].role !== "admin")
+      return jerr("只有管理号能共享聚水潭会话", 403);
+    const b = await request.json().catch(() => ({}));
+    const ck = b && b.ck;
+    if (!ck || typeof ck !== "object" || Array.isArray(ck)
+        || !Object.keys(ck).length)
+      return jerr("ck 不能为空");
+    await d1Put(env, "jsh_ck", ck);
+    return J({ ok: true, n: Object.keys(ck).length });
+  }
+
   // ---------- 官网代抓中转（2026-11-11：统帅站 leader.com.cn 挂 WAF，本机非浏览器 TLS 指纹全 403） ----------
   // GET /osfetch?u=<完整URL>  Header: X-Token  → 用 Cloudflare 出口代抓，原样透传响应。
   // 防滥用三锁：只 GET、只放行海尔系官网域名（haier/casarte/leader）、必须持有效登录令牌。
