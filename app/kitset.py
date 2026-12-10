@@ -362,40 +362,79 @@ def _clean_sizeimg(src, dst):
 
 
 def _crop_detail_sizeimg(src, log=None):
-    """2026-12-10 用户令「尺寸图我选了你要裁剪的，我告诉你是哪张图」：
-    用户选的是聚水潭详情长图切片（790×3000，上半营销文案 + 下半「尺寸和参数」
-    线稿 830×1775×647 + 参数表）。整片当尺寸图会把营销文案一起印进 img_4——
-    自动识别「尺寸和参数」大标题行（深色像素聚集峰）裁出下半段，再交给
-    _clean_sizeimg_manual 轻清洗落 sizeimg.jpg。
+    """2026-12-10 用户令「尺寸图只要红框这里的」（推翻同日早版「标题+线稿+参数表」口径）：
+    用户选的是聚水潭详情长图切片（790×3000，营销文案 + 「尺寸和参数」标题 +
+    线稿 830×1775×647 + 参数表），红框=只要**线稿区**（正/侧视图 + 尺寸标注）。
+    标题行、营销图、参数表一律不要——参数表混进图里还会把 _ocr_dims3_pos
+    带偏（型号 BCD-473 里的 473、R600a 里的 600 都被当成数字参与宽/深分类）。
+    算法（BCD-473WGHSS9DG9U1 790×3000 实测调准）：
+    ① 标题=最后一个「连续≥3 带(10px) 深色(max<110)占比≥0.06」run——标题是大块
+      粗体字，连续多带；照片/机脚的单带峰（营销深色照片块 y≈1350、机脚 y≈2670）
+      长度不够被天然排除；取最后一个 run 防上部营销区抢位。
+    ② 标题底=从 run 尾 5px 步进走到深色<0.02（收掉反锯齿残边，2085 行实测 0 残留）。
+    ③ 参数表首行=最左 5% 宽出现成片浅灰底（120≤min, max≤240 占比≥0.30）连续 2 带
+      ——表格标签格从最左 1.3% 起，而线稿机身画在中间（左缘留白），右缘不误伤。
     返回裁后临时路径（调用方负责删）或 None（不是长图/识别失败→原样用）。"""
     try:
         im = Image.open(src).convert("RGB")
         w, h = im.size
         if h < w * 1.8 or h < 1200:
             return None                      # 普通尺寸图/机图，不裁
-        # 逐 20px 行带找「尺寸和参数」标题：大号粗体黑字 → 深色占比峰，
-        # 且峰值出现在图片下半（>45% 高度），排除上半营销大图的深色峰。
-        # 2026-12-10 二次实锤：上半「精巧细节」板块也有深色峰（y≈1362），
-        # 会把裁切起点带偏——标题固定出现在切片 60%~82% 区间（详情长图
-        # 版式：营销40% + 精巧细节20% + 尺寸和参数40%），收紧搜索窗。
-        best_y, best_dark = None, 0.0
-        for y in range(int(h * 0.60), int(h * 0.82), 20):
-            band = im.crop((0, y, w, min(y + 20, h))).resize((100, 3))
-            dark = sum(1 for r, g, b in band.getdata()
-                       if max(r, g, b) < 110) / 300.0
-            if dark > best_dark:
-                best_dark, best_y = dark, y
-        if best_y is None or best_dark < 0.035:
+        _dark10 = lambda y: _band_dark_frac(im, w, h, y, 10)
+        runs, cur = [], None
+        for y in range(int(h * 0.45), int(h * 0.92), 10):
+            if _dark10(y) >= 0.06:
+                cur = cur or [y, y]
+                cur[1] = y
+            else:
+                if cur and cur[1] - cur[0] >= 20:
+                    runs.append(tuple(cur))
+                cur = None
+        if cur and cur[1] - cur[0] >= 20:
+            runs.append(tuple(cur))
+        if not runs:
             return None                      # 没找到标题，原样
-        # 标题行上方留 8px 白边，裁到底（线稿+参数表完整保留）
-        top = max(0, best_y - 8)
+        title_a, title_b = runs[-1]
+        # 标题底：5px 步进走到深色<0.02（反锯齿残边一并收掉）
+        y = title_b
+        while y + 5 <= h and _band_dark_frac(im, w, h, y, 5) >= 0.02:
+            y += 5
+        top = y
+        # 参数表上沿：最左 5% 宽灰底标签格，连续 2 带命中
+        hit, n = None, 0
+        for y2 in range(top + 30, int(h * 0.99), 10):
+            band = im.crop((0, y2, max(1, int(w * 0.05)), min(y2 + 10, h)))
+            px = list(band.getdata())
+            gray = (sum(1 for r, g, b in px
+                        if 120 <= min(r, g, b) and max(r, g, b) <= 240)
+                    / float(len(px))) if px else 0.0
+            if gray >= 0.30:
+                n += 1
+                if n >= 2:
+                    hit = y2 - 10
+                    break
+            else:
+                n = 0
+        bottom = (hit - 8) if hit else h     # 表格前留 8px 白边；没表格=裁到底
+        if bottom - top < h * 0.10:
+            bottom = h                       # 裁出来太矮=识别异常，宁可多留不空卡
         out = os.path.join(os.path.dirname(src) or ".", "_detail_size_crop.png")
-        im.crop((0, top, w, h)).save(out)
+        im.crop((0, top, w, bottom)).save(out)
         if log:
-            log("详情长图尺寸区自动裁剪：y=%d→%d（标题+线稿+参数表）" % (top, h))
+            log("详情长图尺寸区自动裁剪：y=%d→%d（只留线稿区，标题/参数表剔除）"
+                % (top, bottom))
         return out
     except Exception:
         return None
+
+
+def _band_dark_frac(im, w, h, y, step):
+    """y 起步高 step 的整宽行带深色像素占比（max(r,g,b)<110，0.0~1.0）。"""
+    band = im.crop((0, y, w, min(y + step, h))).resize((120, 4))
+    px = list(band.getdata())
+    if not px:
+        return 0.0
+    return sum(1 for r, g, b in px if max(r, g, b) < 110) / float(len(px))
 
 
 def _clean_sizeimg_manual(src, dst):

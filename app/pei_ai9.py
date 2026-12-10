@@ -1341,6 +1341,25 @@ def img_size(info, front, out):       # 聚光·尺寸图：闲鱼新样式（20
             _dp = cfg.get("dims_partial")
             if _dp and any(_dp):
                 dims = list(_dp)
+        # 2026-12-10 用户实锤「明明读的都是同一份数据怎么识别不到宽高深」：聚光重建
+        # cfg 走 info.json（旧快照没有外形尺寸行），而蓝底 set.json 的 cfg.dims 是
+        # 聚水潭权威三围（jsh 外形尺寸行 830×1775×647 实锤）——重建链缺数时退
+        # set.json 同源兜底，同一台机器蓝底有数聚光就必有数。
+        if not (dims and len(dims) >= 3 and all(str(x).strip() not in ("", "0", "None") for x in list(dims)[:3])):
+            try:
+                _sj = os.path.join(kdir, "set.json")
+                if os.path.isfile(_sj):
+                    with open(_sj, encoding="utf-8") as _f:
+                        _sc = (json.load(_f) or {}).get("cfg") or {}
+                    for _k2 in ("dims", "dims_partial"):
+                        _d2 = _sc.get(_k2)
+                        if _d2 and len(_d2) >= 3 and all(
+                                str(x).strip() not in ("", "0", "None")
+                                for x in list(_d2)[:3]):
+                            dims = list(_d2)
+                            break
+            except Exception:
+                pass
     except Exception:
         si, pills, dims = None, [], None
     if si:
