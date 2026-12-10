@@ -2209,19 +2209,9 @@ def _gather_info(model, log, force=0):
             imgs.extend([(u, "欣盛") for u in _xs["imgs"]])
             if log:
                 log("欣盛商城补图 %d 张" % len(_xs["imgs"]))
-    if _no_prod_img and not _neg_get(_mdir_src, "zol_imgs"):
-        try:
-            _zi, _zp = _zol_data(model, (info.get("brand") or ""), log)
-        except Exception:
-            _zi = []
-        if _zi:
-            imgs.extend([(u, "中关村") for u in _zi if u])
-            if log:
-                log("中关村补图 %d 张" % len(_zi))
-        else:
-            _neg_set(_mdir_src, "zol_imgs")
-            if log:
-                log("中关村没有图（已记住，7 天内不再重复找）")
+    # 2026-12-09 用户令「怎么还有中关村的啊——抓取的就是新加的聚水潭，不要其他的了」：
+    # 中关村兜底整段删除。聚水潭是唯一商品源；聚水潭抓不到时只走官网/说明书/欣盛
+    # （老链兜底保底出图），中关村彻底不再碰（图慢且杂，用户明确不要）。
     _mdir = model_dir(model)
     # 说明书 pname/brand 视图（root=「型号说明书」→ 剥后缀当品名；brand 取 URL 品牌段）
     _bookview = None
