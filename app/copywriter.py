@@ -3467,17 +3467,9 @@ def generate(model, kind='l', force=0, log=None):
                 data['imgs'] = list(_xs['imgs'])
                 if log:
                     log("欣盛商城图 %d 张顶上" % len(data['imgs']))
-            if not (data.get('imgs') or []):
-                # 中关村图兜底（只图不参；懒 import 避免环，运行期 kitset 必已加载或可独立加载）
-                try:
-                    import kitset as _ks
-                    _zi, _zp = _ks._zol_data(model, str(data.get('brand') or ''), log)
-                except Exception:
-                    _zi = []
-                if _zi:
-                    data['imgs'] = [u for u in _zi if u]
-                    if log:
-                        log("中关村图 %d 张顶上" % len(data['imgs']))
+            # 2026-12-09 用户令「怎么还有中关村的啊，不要其他的了」：
+            # 中关村图兜底整段删除。文案链图源只走 聚水潭→官网→说明书→欣盛，
+            # 中关村彻底不再碰（用户明确不要）。
             _xs = _xs or {}
             if data['source'] == '无数据' and _xs.get('pname'):
                 data['source'] = '欣盛商城'
