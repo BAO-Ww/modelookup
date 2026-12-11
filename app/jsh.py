@@ -13,6 +13,7 @@ JS 里。登录后先拉 /ylh-cloud-service-base/api/page/app/child-app-config/l
 
 依赖方向：jsh 独立模块（被 kitset/_gather_info 与 api_post 调用），不 import kitset。
 """
+import base64
 import io
 import json
 import os
@@ -703,6 +704,12 @@ def detail_texts(model, img_urls, log=None):
                     out.append(str(_tx).strip())
                 y0 += _CH - _OV
         out = out[:40]
+        if not out and idx:
+            # 2026-12-11 BCD-501 实锤：引擎装载失败/全非文字行 → 零行不再静默——
+            # 退视觉读图兜底（Qwen3.5-4B 拼图一次调用，卖点文案原样摘行）
+            if log:
+                log("详情图 OCR 零行——退视觉读图兜底（Qwen3.5-4B 拼图一次调用）")
+            out = _vision_detail_lines(ddir, log)
         if out and log:
             log("聚水潭详情图 OCR：%d 行素材进卖点池（文案从详情图来）" % len(out))
     except Exception as e:
@@ -710,6 +717,79 @@ def detail_texts(model, img_urls, log=None):
             log("详情图 OCR 失败（不影响主源）：%s" % str(e)[:120])
     _DT_CACHE[key] = out
     return out
+
+
+def _vision_detail_lines(ddir, log=None):
+    """OCR 不可用时的视觉兜底（2026-12-11 用户令「读取他的详细图来写文案」）：
+    详情切片每 4 张拼 2×2 网格分批调用（实测教训：8 格大拼图让思考型 4B 模型
+    推理超 120s 超时——单切片 103s 贴线，4 格批组 117s，timeout 放宽 280 且
+    enable_thinking 关掉：摘行任务不需要推理，关思考 117s→73~112s 不再拖死代理栈），
+    一次调用把营销文案/卖点语句**原样**摘行，每批最多 20 行。
+    跟 copywriter._xs_img_params 同一视觉通道（pei_core._vision_call），免费模型。
+    失败返回 []，绝不挡主源。"""
+    try:
+        import kitset as _ks
+        import pei_core
+        from PIL import Image, ImageDraw, ImageFont
+        sls = sorted(f for f in os.listdir(ddir)
+                     if f.startswith("slice_") and f.endswith(".png"))
+        if not sls:
+            return []
+        try:
+            fnt = ImageFont.truetype(_ks.F_BOLD, 26)
+        except Exception:
+            fnt = ImageFont.load_default()
+        COLS = 2
+        out, seen = [], set()
+        batches = [sls[i:i + 4] for i in range(0, min(len(sls), 12), 4)]
+        for bi, group in enumerate(batches):
+            tiles = []
+            for f in group:
+                t = Image.open(os.path.join(ddir, f)).convert("RGB")
+                t.thumbnail((560, 560), Image.LANCZOS)
+                tiles.append(t)
+            ROWS = max(1, (len(tiles) + COLS - 1) // COLS)
+            cw = max(t.width for t in tiles) + 8
+            ch = max(t.height for t in tiles) + 30
+            board = Image.new("RGB", (cw * COLS, ch * ROWS), "white")
+            dr = ImageDraw.Draw(board)
+            for i, t in enumerate(tiles):
+                r, c = divmod(i, COLS)
+                x, y = c * cw, r * ch
+                board.paste(t, (x + (cw - t.width) // 2, y + 28 + (ch - 28 - t.height) // 2))
+                dr.rectangle([x, y, x + 46, y + 27], fill=(200, 0, 0))
+                dr.text((x + 12, y + 1), str(i + 1), fill="white", font=fnt)
+            buf = io.BytesIO()
+            board.save(buf, "JPEG", quality=85)
+            du = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+            txt = pei_core._vision_call(
+                _ks._vision_key(), du,
+                "这张大图里有 %d 个红色数字编号的格子，每格是家电详情长图的一部分。"
+                "把图中印出的营销文案和卖点语句**原样**逐行摘出来（不编造、不改写、不总结），"
+                "规格参数行（参数名+数值，如「噪音值:36dB(A)」）也要；"
+                "按钮文字、页码、电量条、纯装饰图形上的文字不要。"
+                "每行一条，最多 20 行。整张图没有任何文字就只输出两个字：无" % len(tiles),
+                log=log, timeout=280, thinking=False)
+            if not txt or str(txt).strip()[:1] == "无":
+                continue
+            for ln in re.split(r"[\n；;]+", str(txt)):
+                t = re.sub(r"\s+", "", ln).strip("·•-—一、 ")
+                if len(t) < 4 or t in seen or not re.search(r"[\u4e00-\u9fff]", t):
+                    continue
+                if re.match(r"^\d+$", t):
+                    continue
+                seen.add(t)
+                out.append(str(ln).strip())
+            if log:
+                log("详情图视觉兜底第 %d/%d 批：%d 行（累计 %d）"
+                    % (bi + 1, len(batches), len(out), len(out)))
+        if log and out:
+            log("详情图视觉兜底读出 %d 行素材" % len(out))
+        return out[:40]
+    except Exception as e:
+        if log:
+            log("详情图视觉兜底失败（不影响主源）：%s" % str(e)[:120])
+        return []
 
 
 _DT_CACHE = {}

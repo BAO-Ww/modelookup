@@ -2541,6 +2541,10 @@ def _verify(ai, facts, nums_set, bans=(), grounded=(), model=''):
     def ok(line):
         if _line_ban is not None and _line_ban.search(str(line)):
             return False
+        # 2026-12-11 用户令「文案乱语买家看不懂」：小模型同字连写（省省省省心/
+        # 心心念念念）正则硬闸——任一字符连写 3 次以上整行毙。
+        if re.search(r"(.)\1{2,}", str(line)):
+            return False
         if _is_size_line(line) and not _real_dims_line(line):
             return False
         # 2026-11-27 晚 A/B 实锤：ZQD 真数据没有能效，Z1/Qwen 两家标题都编出

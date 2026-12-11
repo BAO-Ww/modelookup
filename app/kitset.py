@@ -833,6 +833,31 @@ _PARAM_JUNK_KEY_RE = re.compile(
     r"|安装尺寸|预留|开孔|挖孔|电源线|出口位置|瓶座|化霜输入|净重|毛重"
     r"|面板图案|包装尺寸")
 
+# 2026-12-11 用户令「文案写的太垃圾了」：科科万能句硬闸（prompt 点名禁的「一家五口」
+# Z1-9B 照写不误——prompt 管不住的就用代码闸）。原为 _ai_kk_copy 局部，2026-12-11
+# 详情原文直取链也要用它，上提模块级。
+# 2026-12-11 用户令「就是很简单的文案」：万金油闸收窄——只拦真正的空话套话
+# （品质生活/彰显/满足需求这类）；「装得下全家食材」「一家五口」这类闲鱼体
+# 自然口语不再拦（AI 自由写闲鱼体，数字照旧必须对真数据）
+_KK_CLICHE_RE = re.compile(
+    r"满足.{0,8}需求|效率出众|显著提升|优化布局|稳定运行|节能高效|环保高效|"
+    r"表现出众|品质生活|智能生活|生活新选择|尽显|彰显|臻|赋能|无忧")
+
+# 2026-12-11 用户令「写卖点啊」+「什么叫卖点」三问标准：卖点 = 特征 × 场景 ×
+# 买家利益——利益词是主分（让买家心动的话：免打扫/不凸出/提醒/菜谱/无需开门…），
+# 特征词（零嵌/平嵌/悬停/散热这些机器属性词）只是辅助。纯特征句（一句里一个利益
+# 词都没有，如「两侧零嵌正面平嵌」「大容积占地0.48m²」）= 参数卡的活，卖点卡降权
+# 让位——官方原文里同主题一定有带利益的成句（「零嵌平嵌→无缝隙不凸出纯平无缝
+# 免打扫」），选那句。
+_KK_SELL_RE = re.compile(
+    r"免打扫|免清洗|免手动|免除霜|免操心|不凸出|无缝|不串味|不占地|不积灰|"
+    r"不过期|提醒|推荐|菜谱|随心|新鲜|轻松|方便|好拿|省电|省心|省空间|"
+    r"安静|静音|通透|质感|高级|艺术|极简|智慧|智家|管家|健康|保鲜|扩容|"
+    r"无需|更大|更多|更好|更快|更好用|不凸一截|一体化|整体")
+_KK_FEATURE_RE = re.compile(
+    r"零嵌|平嵌|嵌入|齐平|悬停|开门|散热|超薄|薄|变温|风冷|除菌|杀菌|净味|"
+    r"干湿分储|风冷|变频|大容积|双循环|多路送风|精控|面板|玻璃|铰链|脚线|踢脚")
+
 # 2026-11-27 ES60V-V1 实锤：环保声明 PDF 解析出 RoHS 样板文（「本表格依据SJ/T
 # 11364的规定编制」「GB/T 26572的限额要求以下」）——键值任一命中即垃圾行。
 _PARAM_DECL_RE = re.compile(
@@ -1276,6 +1301,8 @@ def _render_img4(cfg, out, prod=None, safe=False):
         d.text((540, 918), "%s  %s" % (cfg.get("brand", ""), cfg.get("model", "")),
                font=_font(F_BOLD, _b4), fill=INK, anchor="mm")
         # 2026-12-04 用户铁律：宽高深行永远在场——全有印数字，缺位印「以实物为准」
+        # 2026-12-11 BCD-501 实锤补洞：dims 与 dims_partial 双空时整行消失（铁律破防）
+        # → 最终兜底整行「以实物为准」，宽高深行在任何数据状态下都绝不绝不缺席
         _dp = cfg.get("dims_partial")
         if dims and all(dims):
             d.text((540, 972), "宽 %d mm · 高 %d mm · 深 %d mm" % tuple(dims),
@@ -1285,6 +1312,9 @@ def _render_img4(cfg, out, prod=None, safe=False):
             for _lbl, _vv in (("宽", _dp[0]), ("高", _dp[1]), ("深", _dp[2])):
                 _parts.append("%s %d mm" % (_lbl, _vv) if _vv else "%s 以实物为准" % _lbl)
             d.text((540, 972), " · ".join(_parts),
+                   font=_font(F_REG, _d4), fill=GRAY, anchor="mm")
+        else:
+            d.text((540, 972), "宽 以实物为准 · 高 以实物为准 · 深 以实物为准",
                    font=_font(F_REG, _d4), fill=GRAY, anchor="mm")
         # 图注字母对号行（a1=…b1=…d1=… 胶囊）已删——2026-11-28 用户令
         # 「尺寸图上没有 a1b1d1 的就不要有这个」：卡底宽高深行足矣。
@@ -3396,8 +3426,16 @@ def _ocr_img_items(fp):
         try:
             from rapidocr_onnxruntime import RapidOCR
             _OCRA["eng"] = RapidOCR()
-        except Exception:
+        except Exception as _oe:
             _OCRA["eng"] = None
+            # 2026-12-11 BCD-501 实锤：引擎装载失败曾全链静默退空——上层把
+            # 「引擎没了」当成「图里没字」，详情图 OCR 零行无从排查。留痕。
+            try:
+                import state as _st
+                _st.LOG.append("RapidOCR 引擎未装载（%s）——本地 OCR 全链静默退空，OCR 兜底链改走视觉读图"
+                               % str(_oe)[:80])
+            except Exception:
+                pass
     if _OCRA["eng"] is not None:
         try:
             _res, _ = _OCRA["eng"](fp)
@@ -4123,47 +4161,37 @@ def _ensure_dims(info, mdir, img_urls=None, log=None):
     return info, img_urls
 
 
-_AI_KK_PROMPT = """你是闲鱼家电卖家「科科」的文案写手。产品：{pname}（型号 {model}）。
+_AI_KK_PROMPT = """你是闲鱼卖家「科科」本人，在给自己的货写上架文案。产品：{pname}（型号 {model}）。
 
-【背景】同店另一个账号「东星斑」已经写过一套卖点。
-你这套是科科的，**同样以真实参数为唯一事实来源**（2026-12-03 用户令「科科的能不能
-也是以参数为主」），但写法按 2026-12-10 用户令「文案写的一点都不是卖点的」升级为
-卖点化：利益/亮点开头、参数作佐证，不再是参数复读；挑选角度、排序、句式必须与
-东星斑完全错开。每个数字仍然必须来自【真实数据】，一个都不许编。
-
+【目标（2026-12-11 用户令）】文案的全部目的：让刷到的买家来私信咨询、下单。
+【写法】大白话闲鱼体——像跟朋友介绍自己的货，一句说一个点，简单、口语、直接；
+官方书面腔（「原创平嵌·以家居的思维设计家电」这类）不许照搬，用自己的话写；
+数字挂在人话后面当证据（例：「塞橱柜正好，深度594mm跟600mm标准橱柜刚配」，
+数字为示例，实际照【真实数据】写）。
+【事实纪律】关键信息必须跟【真实数据】对上：容量、宽高深、能效等级、变频、噪音
+这些数字与等级一个都不许错——买家会拿它问你，错了砸自己招牌；其余描述自由发挥，
+不必逐字有出处。
 【铁律】
-1) 只能使用【真实数据】里出现的参数、功能和数字，绝对禁止编造。参数表里没有的维度一个字都不许写。
-2) titles：只写 1 条闲鱼标题。分段式、段与段之间一个空格；不带价格、不带emoji、不带#话题；≤30字；
-   必须含：品类词（烘干机/冰箱/洗衣机…照【真实数据】写）+ 型号全码 + 成色词（{fresh}）+ 服务词（全国联保/原厂正品联保）。
-3) points：正好6条卖点（印在套图卖点格和文案区）。每条≤36字，格式「短名，一句话」
-   （逗号前≤12字是格子标题，逗号后是卖点句）。卖点化写法（2026-12-10 用户令铁律）：
-   逗号后那句必须利益/亮点开头，真实参数（参数名+数值）嵌进句子作佐证；
-   禁止「参数名，数值」式干瘪复读（参数要进句子里说话）；禁止「满足…需求」「效率出众」
-   「显著提升」「节能高效」「品质生活」「智能生活」「尽显」「彰显」这类万金油；
-   生活场景最多半句点到即止，不堆画面、不写「我觉得/真省心」第一人称感受、
-   不写「看到就回/随时在线」回复时效承诺。每条锚定至少一个真实参数（数字或参数值进句子）；
-   照抄往期套路（任何品类都写「一家五口」「装得下」这类万能句）= 品类跑偏，整条毙。
-   绝不许出现【真实数据】里没有的功能（禁止编「智能投放」「WIFI互联」这类）；
-   品类主张必须与【真实数据】的品类一致——参数表里没有的部件/功能一个字不许写
-   （燃气灶没有内胆/烧烤/容量，烟机没有冷藏，热水器没有烘干）。
-   不许写：极限词、价格承诺、参数名括号标注。
-4) 两份不能一样：禁止换皮复读东星斑已发出的句子（意思相同或连续7字以上相同都算），
-   挑选角度、排序、措辞三样至少错开两样；也不许「参数名：参数值」式干瘪复读，
-   参数要进句子里说话。
-5) rows：从【真实数据】参数表里挑 6-8 条最适合印在参数图上的主要参数（买家最关心的优先：
-   容量/变频/能效等级/噪音/功率/除菌/材质/程序功能…；宽高深外形尺寸不挑，那是尺寸图的事）。
-   【铁律】每条的 k（参数名）和 v（参数值）都必须照抄参数表原文——一个字都不许改、不许缩写、
-   不许换算单位、不许改数字，抄错一个字都不行；你只负责挑选和排序（最重要的排前面）。
-   rows 用字符串数组输出（不要对象数组——小模型引号瑕疵多，2026-11-27 实锤），
-   每条格式「参数名|参数值」（半角 | 分隔）：
-7) 只输出 JSON，不要解释不要代码块围栏：{{"titles": ["…"], "points": ["…","…","…","…","…","…"], "rows_text": ["参数名原文|参数值原文", …]}}
+1) titles：只写 1 条闲鱼标题。空格分段（禁止 | 分隔）；不带价格、不带emoji、不带#话题；
+   ≤30字；必须含：品牌（{brand}）+ 品类词（照【真实数据】写）+ 型号全码 + 全新机 + 全国联保。
+2) points：正好 6 条卖点。每条「短名，一句话」≤36字（逗号前≤12字是格子标题）；
+   简单口语、买家一眼看得懂；每条说一个「买家能得到什么」，别堆形容词、
+   别写「品质生活」「尽显高端」「满足…需求」这类空话；数字必须来自【真实数据】。
+   【挑什么写】容量/能效/风冷这种谁家都有的参数最多 3 条——优先写这台机器跟
+   别台不一样的地方（「官网卖点原文」素材里的差异化点：平嵌零嵌/开门角度/
+   悬停/散热设计/智慧功能这类），买家看完知道为什么选这台。
+3) rows：从【真实数据】参数表里挑 6-8 条印参数图（买家最关心的优先：容量/能效/
+   变频/噪音/风冷/控温…；宽高深外形尺寸不挑，那是尺寸图的事）。每条的 k（参数名）
+   和 v（参数值）照抄参数表原文——一个字不许改、不许换算，你只负责挑选和排序。
+   每条格式「参数名原文|参数值原文」（半角 | 分隔）。
+4) 只输出 JSON 不要解释不要代码块围栏：{{"titles": ["…"], "points": ["…","…","…","…","…","…"], "rows_text": ["参数名原文|参数值原文", …]}}
 
 【真实数据】
 品牌：{brand}　品类：{cat}　容量：{cap}
 官网标题：{title}
 外形尺寸（宽×高×深 mm）：{dims}
 参数表（全部）：{params}
-官网卖点原文：{sellpoints}
+官网卖点原文（素材参考，可改写不必照抄）：{sellpoints}
 """
 
 
@@ -4227,6 +4255,25 @@ def _ai_kk_copy(model, brand, cat, cap, dims, pd, info, sp, log=None):
     if not _params:
         return None
     _fresh = "全新机"   # 成色口径 2026-11-11 用户令：一律全新机
+
+    # 2026-12-11 用户令「你现在写的不行」：卖点池先去重再注入——OCR 行同句异写
+    # 多（无缝嵌入×3 / 无缝隙不凸出纯平无缝免打扫 vs 纯平无缝免打扫），近重复行
+    # 占满注入额度，差异化卖点（智家App/膳食/背板）被挤掉。6 字 shingle 过半重合
+    # = 近重复剔；<5 字碎片行（「无缝嵌入」「超薄整机」单点）也剔——长句变体已在池。
+    def _sp_dedupe(_lines):
+        _seen = set()
+        _out = []
+        for _l in _lines or []:
+            _t = re.sub(r"\s+", "", str(_l))
+            if len(_t) < 5:
+                continue
+            _sh = {_t[i:i + 6] for i in range(max(1, len(_t) - 5))}
+            if _sh and len(_sh & _seen) * 2 >= len(_sh):
+                continue
+            _seen |= _sh
+            _out.append(str(_l).strip())
+        return _out
+
     prompt = _AI_KK_PROMPT.format(
         pname=str(info.get("pname") or ("%s %s" % (brand, cat))).strip() or model,
         model=model, brand=brand or "（未知）", cat=cat or "（未知）", cap=cap or "（未知）",
@@ -4234,7 +4281,7 @@ def _ai_kk_copy(model, brand, cat, cap, dims, pd, info, sp, log=None):
         title=str(info.get("title") or "")[:120],
         dims="、".join("%d mm" % d for d in (dims or ())) or "（没抓到）",
         params="\n".join(_params[:80])[:3500],
-        sellpoints="；".join(str(x) for x in (sp or [])[:10])[:1200] or "（没有）",
+        sellpoints="；".join(_sp_dedupe(sp)[:24])[:1800] or "（没有）",
     )
     # 2026-11-27 KF70/200-FE7CU1 实锤（用户标题写「热泵烘干机」，参数表全是热水器
     # 证据：制热水能力/水箱/COP）——品类以参数表为权威，标题错词不许带偏卖点
@@ -4242,12 +4289,9 @@ def _ai_kk_copy(model, brand, cat, cap, dims, pd, info, sp, log=None):
                "若标题或品类词与参数表冲突（例：标题写烘干机，参数表是 制热水能力/水箱/"
                "热泵制热 → 热泵热水器），一律按参数表品类写卖点，标题里的错误品类词"
                "绝不带进卖点。\n")
-    # 2026-12-11 用户令「文案写的太垃圾了」：卖点选材纪律——性能参数优先，辅件行
-    # （已在池里剔除）即使 AI 自己想起来也不许写
-    prompt += ("\n【卖点选材纪律】卖点必须优先从性能参数里挑（容量/容积/能效等级/"
-               "噪音/变频/风冷无霜/制冷方式/控温方式/变温空间/杀菌/压缩机/冷冻能力），"
-               "每条都要真实参数佐证；安装尺寸/电源线/净重毛重/面板图案这类辅件与"
-               "外观行不是卖点，一条都不许出现在标题和卖点里。\n")
+    # 2026-12-11 用户令「你可以AI写，你对下就好了，就是很简单的文案」：原
+    # 「卖点选材纪律」prompt 块退役——AI 自由写闲鱼体，官方原文只是素材参考；
+    # 代码只对数字事实（防编数字闸保留），其余不逐词拦
     # 2026-12-02 用户令「两列写的是一样的」实锤（8套/920W/水效2级 换皮复读）：
     # 东星斑/文案三已落库的「数字+单位」参数事实，科科重跑时绝不许再围绕它写。
     try:
@@ -4290,6 +4334,25 @@ def _ai_kk_copy(model, brand, cat, cap, dims, pd, info, sp, log=None):
             points = _jarr("points")
             log("AI 科科份 JSON 有瑕疵，容错提取：titles %d / points %d"
                 % (len(titles), len(points)))
+        # 2026-12-11 实锤：Z1-9B 标题偶发「冰箱|型号|全新机|全国联保」管道分隔——
+        # 规则 2 要求空格分段，代码层统一把 | ｜ 洗成空格；分段重复（「全国联保
+        # 原厂正品联保」两个服务词实锤）去重保序
+        titles = [re.sub(r"\s*[|｜]\s*", " ", t).strip() for t in titles]
+        titles = [" ".join(dict.fromkeys(
+            seg for seg in t.split(" ") if seg)) for t in titles]
+        # 规则 2 三要素代码兜底（Z1-9B 偶发漏项实锤「全新机」缺服务词）：
+        # 缺品牌/成色/服务词当场补，不整条毙（标题是硬需求）
+        _t_fixed = []
+        for _t in titles:
+            if brand and str(brand) not in _t and not re.search(
+                    r"卡萨帝|海尔|统帅|Leader|Casarte|Haier", _t):
+                _t = str(brand) + _t
+            if "全新机" not in _t:
+                _t += " 全新机"
+            if not re.search(r"全国联保|原厂正品|联保|保修|质保", _t):
+                _t += " 全国联保"
+            _t_fixed.append(_t)
+        titles = list(dict.fromkeys(_t_fixed))   # AI 偶发重复标题实锤，列表级去重
         # —— 锚点级撞车预剔（2026-12-02 用户令「两列写的是一样的」）：AI 无视禁写
         # 清单还把东星斑已用的参数事实（8套/920W/2级）换皮复读 → 整条先剔，
         # 剔完不足 4 条走下面的「<4 回退模板链」。标题不剔（标题必须含容量/型号，
@@ -4332,19 +4395,29 @@ def _ai_kk_copy(model, brand, cat, cap, dims, pd, info, sp, log=None):
                        + " " + "".join(str(x) for x in (sp or ()))    # 官网卖点原文也算证据
                        + " " + str(info.get("pname") or ""))
     _pts_ok = []
-    # 2026-12-11 用户令「文案写的太垃圾了」：万能句硬闸（prompt 点名禁的「一家五口」
-    # Z1-9B 照写不误——prompt 管不住的就用代码闸）
-    _KK_CLICHE_RE = re.compile(
-        r"一家五口|一家三口|装得下|满足.{0,8}需求|效率出众|显著提升|优化布局|"
-        r"稳定运行|节能高效|环保高效|表现出众|品质生活|智能生活|生活新选择|"
-        r"尽显|彰显|臻|赋能|无忧")
+    # 2026-12-11 用户令「文案写的太垃圾了」：万能句硬闸（定义已上提模块级 _KK_CLICHE_RE）
+    # 2026-12-11 BCD-501 实锤「冷藏室39L」（池里只有 315/186）：「39」substring
+    # 命中别的数（339/139…）——数字防编从 substring 收紧为 token 边界精确匹配；
+    # 单位数字（±1℃ 实锤）按「数字+单位」整串精确匹配。
+    _fact_nums = set(re.findall(r"(?<![0-9.])\d+(?:\.\d+)?(?![0-9.])", _fact_txt))
+    # 单位数字整串校验（℃/% 之外 2026-12-11 补质量单位：BCD-501 实锤 AI 把
+    # 「冷冻能力6-8KG/12H」翻译成「12小时能冻6-8斤肉」——公斤换斤换算错，
+    # 单数字豁免漏网；数字+质量单位整串必须在真实数据里有据
+    _UN = r"(?:℃|°|％|%|斤|公斤|千克|kg|KG|Kg)"
+    _fact_units = set(re.findall(r"(?<![0-9.])\d+(?:\.\d+)?" + _UN, _fact_txt))
     for _p in points:
         _nums = [n for n in re.findall(r"\d+(?:\.\d+)?", str(_p)) if len(n) >= 2]
         # 2026-12-11 BCD-500 实锤「温度波动小于±1℃」——1 位数带 ℃/% 单位照样是
-        # 编造，单位数字一并入查（整串「1℃」必须在参数池里有据）
-        _nums += re.findall(r"\d+(?:\.\d+)?[℃°％%]", str(_p))
-        if not all(n in _fact_txt for n in _nums):
+        # 编造，单位数字一并入查（整串「1℃」必须在参数池里有据）；质量单位同闸
+        # （「6-8斤肉」换算错实锤，斤/公斤/kg 整串入查）
+        _nums += re.findall(r"\d+(?:\.\d+)?" + _UN, str(_p))
+        if not all((n in _fact_nums) or (n in _fact_units) for n in _nums):
             log("科科卖点防编剔除（数字无据）：%s" % _p)
+            continue
+        if re.search(r"(.)\1{2,}", str(_p)):
+            # 2026-12-11 用户令「买家都看不懂」实锤「省省省省心」：小模型乱字符
+            # （同字连写≥3）整条毙——乱语不是卖点，也绝不能上卡
+            log("科科卖点乱字符剔除：%s" % _p)
             continue
         # 中文承诺词防编（2026-11-27 Z1 实锤「一级能效/十年质保」——中文数字绕过
         # 数字校验）：承诺词必须在真实数据里有证据才放行
@@ -4360,17 +4433,9 @@ def _ai_kk_copy(model, brand, cat, cap, dims, pd, info, sp, log=None):
                 log("科科卖点防编剔除（承诺词无据）：%s" % _p)
                 _bad = True
                 break
-        if not _bad:
-            # 名词性主张防编（2026-11-27 ZQD 实锤「冷藏冷冻分储」——消毒柜参数池
-            # 里 0 次出现，纯编）：卖点短名（「，」前的功能词，剥掉数字）的 2 字
-            # 组词至少一个要在真实数据里找得到；全都找不到=整条凭空捏造，剔除。
-            _nm = re.split(r"[，,]", str(_p), 1)[0]
-            _nm = re.sub(r"[\d%.*×xX]+", "", _nm)
-            if len(_nm) >= 2:
-                _grams = [_nm[i:i + 2] for i in range(len(_nm) - 1)]
-                if _grams and not any(g in _fact_txt for g in _grams):
-                    log("科科卖点防编剔除（名词无据）：%s" % _p)
-                    _bad = True
+        # 名词性主张防编（2026-11-27 ZQD 实锤「冷藏冷冻分储」）2026-12-11 退役：
+        # 用户令「AI写你对下就好了，就是很简单的文案」——闲鱼体口语（「很安静」
+        # 「装得下」）不逐词查真数据，只对数字与等级事实（上面的 token 闸）。
         if not _bad:
             # 品类证据闸（2026-11-27 KF70 实锤「一家五口的衣物轻松装下」——热水器参数池
             # 零烘干证据，AI 跟着用户标题「烘干机」跑偏）：整句品类主张词必须有参数池
@@ -4388,6 +4453,19 @@ def _ai_kk_copy(model, brand, cat, cap, dims, pd, info, sp, log=None):
         if not _bad:
             _pts_ok.append(_p)
     points = _pts_ok
+    # 卡内主题去重（2026-12-11）：直取+AI 补位混合后同主题句可能双席
+    # （45°悬停直取句+AI 补位句实锤）——6 字 shingle 过半重合的后到者剔，
+    # 六席必须是六个不同卖点
+    _final, _seen6 = [], set()
+    for _p in points:
+        _tp = re.sub(r"\s+", "", str(_p))
+        _sh = {_tp[i:i + 6] for i in range(max(1, len(_tp) - 5))}
+        if _sh and len(_sh & _seen6) * 2 >= len(_sh):
+            log("科科卖点卡内主题去重（与已选句重合）：%s" % str(_p)[:40])
+            continue
+        _final.append(_p)
+        _seen6 |= _sh
+    points = _final
     if len(points) < 4:
         log("AI 科科份防编后剩 %d 条（<4 回退模板链）" % len(points))
         return None
@@ -5613,8 +5691,25 @@ def sync_blue4_size(model, info, log=None):
         info = info if (info and (info.get("props") or [])) else _load_pub_info(model)
         if not (info and (info.get("props") or [])):
             return
-        ai_dims = _ocr_dims3(si, log)   # 2026-11-24：本地 OCR，别再为两个数字问一次视觉 AI
-        cfg = _build_cfg(info, mdir=kd, ai_dims=ai_dims, log=log)[0]   # 2026-11-11 修：_build_cfg 返回 5 元组，取 cfg（原来整包传给 _render_img4 必炸、被 except 吞成静默不重出）
+        # 2026-12-11 BCD-501WGCTDM4WKU1 实锤（用户令「铁律啊，尺寸哪去了」）：蓝底图库
+        # 复用链覆写的 info.json 只有 8 条 OCR 行（双「高」1855/855 打架）——重建 cfg
+        # 时 _parse_dims 冲突返回 None、官方图标签又无「宽/高/深」前缀 _ocr_dims3 读不出
+        # → dims=None → 卡底宽高深行整行消失。已存 set.json 的 cfg 是蓝底全量跑
+        # （聚水潭接管+权威三围校验）的产物，dims/size_pills/cells 都是验过的权威——
+        # 有它直接复用（只把 sizeimg 指到当前文件），重建只作没有存档时的兜底。
+        cfg = None
+        try:
+            _sj = json.load(io.open(os.path.join(kd, "set.json"), encoding="utf-8"))
+            _scfg = _sj.get("cfg") or {}
+            if (_scfg.get("dims") or _scfg.get("dims_partial")
+                    or _scfg.get("size_pills") or _scfg.get("cells")):
+                cfg = _scfg
+                cfg["sizeimg"] = si   # 尺寸图指到当前文件（手动塞图后同路径已换新图）
+        except Exception:
+            cfg = None
+        if cfg is None:
+            ai_dims = _ocr_dims3(si, log)   # 2026-11-24：本地 OCR，别再为两个数字问一次视觉 AI
+            cfg = _build_cfg(info, mdir=kd, ai_dims=ai_dims, log=log)[0]   # 2026-11-11 修：_build_cfg 返回 5 元组，取 cfg（原来整包传给 _render_img4 必炸、被 except 吞成静默不重出）
         _render_img4(cfg, b4, prod)
         log("官方尺寸图后到，蓝底参数图已自动重出（img_4 换官方图版）")
     except Exception as e:

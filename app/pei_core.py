@@ -1616,24 +1616,30 @@ def _sf_key():
         return ""
 
 
-def _qwen_vision(api_key, data_url, prompt):
+def _qwen_vision(api_key, data_url, prompt, timeout=120, thinking=True):
     """硅基流动 Qwen3.5-4B 多模态看图（OpenAI 兼容，api.siliconflow.cn，免费模型）。
     注意：4B 是思考型模型，reasoning 也占 token，max_tokens 给足防截断；
-    content 可能带 ```json 围栏/前导空行——消费方已有正则提取，不用在这剥。"""
+    content 可能带 ```json 围栏/前导空行——消费方已有正则提取，不用在这剥。
+    timeout 可调（2026-12-11：详情图密集文字批组实测 >120s，调用方传 280）。
+    thinking=False 关思考（enable_thinking:false）：摘行类提取任务不需要推理，
+    实测 117s→73~112s——思考型长响应（>120s）会被代理栈拖死超时，兜底链必关。"""
+    _body = {
+        "model": SF_VISION_MODEL,
+        "messages": [{"role": "user", "content": [
+            {"type": "image_url", "image_url": {"url": data_url}},
+            {"type": "text", "text": prompt}]}],
+        "temperature": 0.3,
+        "max_tokens": 2500,
+    }
+    if not thinking:
+        _body["enable_thinking"] = False
     req = urllib.request.Request(
         "https://api.siliconflow.cn/v1/chat/completions",
-        data=json.dumps({
-            "model": SF_VISION_MODEL,
-            "messages": [{"role": "user", "content": [
-                {"type": "image_url", "image_url": {"url": data_url}},
-                {"type": "text", "text": prompt}]}],
-            "temperature": 0.3,
-            "max_tokens": 2500,
-        }, ensure_ascii=False).encode("utf-8"),
+        data=json.dumps(_body, ensure_ascii=False).encode("utf-8"),
         headers={"Content-Type": "application/json",
                  "Authorization": "Bearer " + str(api_key).strip(),
                  "User-Agent": "Mozilla/5.0"})
-    with urlopen_ssl(req, timeout=120) as r:
+    with urlopen_ssl(req, timeout=timeout) as r:
         d = json.loads(r.read())
     return d["choices"][0]["message"]["content"]
 
@@ -1764,7 +1770,7 @@ def _vision_gate_file():
             pass
 
 
-def _vision_attempt(fn, api_key, data_url, prompt, log=None):
+def _vision_attempt(fn, api_key, data_url, prompt, log=None, timeout=120, thinking=True):
     """单通道视觉请求：过全局门 → 调用。分层处理（2026-11-10 表格令）：
     · HTTP 429 → 打出响应体 error.type/message/request_id，指数退避+抖动重试
       （6s→12s，不再死等固定秒数）；quota 类重试也没用，直接抛给上层切通道
@@ -1775,7 +1781,7 @@ def _vision_attempt(fn, api_key, data_url, prompt, log=None):
     for _i in range(_VISION_429_TRIES):
         _vision_gate()
         try:
-            txt = fn(api_key, data_url, prompt)
+            txt = fn(api_key, data_url, prompt, timeout=timeout, thinking=thinking)
         except Exception as e:
             if _i < _VISION_429_TRIES - 1 and _vision_is_rate(e):
                 _tag, _det = _vision_429_detail(e) if getattr(e, "code", None) == 429 \
@@ -1807,14 +1813,16 @@ def _vision_attempt(fn, api_key, data_url, prompt, log=None):
     return None
 
 
-def _vision_call(api_key, data_url, prompt, log=None):
+def _vision_call(api_key, data_url, prompt, log=None, timeout=120, thinking=True):
     """视觉调用（2026-11-27 用户令「视觉选图只要 Qwen3.5-4B」）：只走硅基流动
     Qwen/Qwen3.5-4B 一条通道，GLM-4V/商汤兜底全部退役。没 key 返回 None，
-    调用失败抛异常（调用方自行兜底）。"""
+    调用失败抛异常（调用方自行兜底）。timeout 可调：详情图密集文字批组
+    实测 >120s（2026-12-11），读图兜底传 280。"""
     _sfk = _sf_key()
     if not _sfk:
         return None
-    return _vision_attempt(_qwen_vision, _sfk, data_url, prompt, log=log) or None
+    return _vision_attempt(_qwen_vision, _sfk, data_url, prompt, log=log,
+                           timeout=timeout, thinking=thinking) or None
 
 def is_junk_cut(f):
     """透明底「非机器图」守门（2026-10-24 实锤后加，选图规则层与 AI 视觉选图共用）：
