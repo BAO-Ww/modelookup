@@ -367,62 +367,156 @@ def _crop_detail_sizeimg(src, log=None):
     线稿 830×1775×647 + 参数表），红框=只要**线稿区**（正/侧视图 + 尺寸标注）。
     标题行、营销图、参数表一律不要——参数表混进图里还会把 _ocr_dims3_pos
     带偏（型号 BCD-473 里的 473、R600a 里的 600 都被当成数字参与宽/深分类）。
-    算法（BCD-473WGHSS9DG9U1 790×3000 实测调准）：
-    ① 标题=最后一个「连续≥3 带(10px) 深色(max<110)占比≥0.06」run——标题是大块
-      粗体字，连续多带；照片/机脚的单带峰（营销深色照片块 y≈1350、机脚 y≈2670）
-      长度不够被天然排除；取最后一个 run 防上部营销区抢位。
-    ② 标题底=从 run 尾 5px 步进走到深色<0.02（收掉反锯齿残边，2085 行实测 0 残留）。
-    ③ 参数表首行=最左 5% 宽出现成片浅灰底（120≤min, max≤240 占比≥0.30）连续 2 带
-      ——表格标签格从最左 1.3% 起，而线稿机身画在中间（左缘留白），右缘不误伤。
-    返回裁后临时路径（调用方负责删）或 None（不是长图/识别失败→原样用）。"""
+    两套布局（2026-12-11 BCD-500WLCFD8FVAU1 实锤补第二套）：
+    【长图 h/w≥1.8】营销+标题+线稿+表。算法（BCD-473 790×3000 实测调准）：
+    ① 标题=最后一个「连续≥3 带(10px) 深色(max<110)占比≥0.06」run（45%~92% 窗口）；
+    ② 标题底 5px 步进走到深色<0.02；③ 参数表上沿=最左 5% 宽灰底标签格连续 2 带。
+    【切片 1.35≤h/w<1.8】聚水潭 980×3000 长图切片（src_8_10=980×1585）只有
+    标题+线稿+表，且表格居中（左缘 5% 是白边）——旧闸直接拒掉整图进 sizeimg，
+    标题/参数表全留在尺寸图里。切片链：
+    ① 标题=顶部 0~12% 窗口最后一个 run，且 run 长≤h*8%（短 run=粗体标题；
+      机身暗带 run 远超此长 → 视为无标题，top=0 整图保底）；
+    ② 标题底 5px 步进走到深色<0.02；
+    ③ 参数表上沿=**整宽**浅灰底（150≤min,max≤245）占比≥0.30 连续 2 带，
+      且必须在最后一个机身暗带 run 之下（银色机身灰底会被误当表格，此闸排掉）。
+    识别不齐（太矮/没内容）宁可原样不裁。返回裁后临时路径（调用方负责删）或 None。"""
     try:
         im = Image.open(src).convert("RGB")
         w, h = im.size
-        if h < w * 1.8 or h < 1200:
-            return None                      # 普通尺寸图/机图，不裁
+        if h < 900 or w < 300:
+            return None
+        ar = h / float(w)
+        if ar < 1.35:
+            return None                      # 普通尺寸图/机图/方图，不裁
         _dark10 = lambda y: _band_dark_frac(im, w, h, y, 10)
-        runs, cur = [], None
-        for y in range(int(h * 0.45), int(h * 0.92), 10):
-            if _dark10(y) >= 0.06:
-                cur = cur or [y, y]
-                cur[1] = y
-            else:
-                if cur and cur[1] - cur[0] >= 20:
-                    runs.append(tuple(cur))
-                cur = None
-        if cur and cur[1] - cur[0] >= 20:
-            runs.append(tuple(cur))
-        if not runs:
-            return None                      # 没找到标题，原样
-        title_a, title_b = runs[-1]
+        _slice = not (ar >= 1.8 and h >= 1200)
+        if not _slice:
+            # —— 长图链（原逻辑）：标题=45%~92% 窗口最后一个 run ——
+            runs, cur = [], None
+            for y in range(int(h * 0.45), int(h * 0.92), 10):
+                if _dark10(y) >= 0.06:
+                    cur = cur or [y, y]
+                    cur[1] = y
+                else:
+                    if cur and cur[1] - cur[0] >= 20:
+                        runs.append(tuple(cur))
+                    cur = None
+            if cur and cur[1] - cur[0] >= 20:
+                runs.append(tuple(cur))
+            if not runs:
+                return None                  # 没找到标题，原样
+            title_a, title_b = runs[-1]
+        else:
+            # —— 切片链（2026-12-11 新增）：标题=顶部 0~12% 最后一个短 run ——
+            runs, cur = [], None
+            for y in range(0, int(h * 0.12), 10):
+                if _dark10(y) >= 0.06:
+                    cur = cur or [y, y]
+                    cur[1] = y
+                else:
+                    if cur and cur[1] - cur[0] >= 20:
+                        runs.append(tuple(cur))
+                    cur = None
+            if cur and cur[1] - cur[0] >= 20:
+                runs.append(tuple(cur))
+            top = 0
+            body_end = 0
+            if runs:
+                a, b = runs[-1]
+                if (b - a) <= h * 0.08:      # 短 run=标题；长 run=机身暗带→无标题
+                    # 2026-12-11 BCD-500 实锤：标题底部灰色反锯齿笔画（max≥110，
+                    # 暗色指标测不到）会在 dark<0.02 收口后留残影——改成扫到
+                    # 「连续 3 带(5px) 文字色(max<200) 占比<0.005」的净白段才收口
+                    # （标题与机身之间有整段留白，不会啃进机身；找不到净白段退
+                    # dark<0.02 老口径）。
+                    _t, _clean, _top2 = b, 0, None
+                    while _t + 5 <= h and _t - b <= h * 0.15:
+                        band = im.crop((0, _t, w, min(_t + 5, h))).resize((120, 4))
+                        px = list(band.getdata())
+                        _f = (sum(1 for r, g, b2 in px if max(r, g, b2) < 200)
+                              / float(len(px))) if px else 0.0
+                        if _f < 0.005:
+                            _clean += 1
+                            if _clean >= 3:
+                                _top2 = _t   # 净白段起点（首净带）
+                                break
+                        else:
+                            _clean = 0
+                        _t += 5
+                    if _top2 is not None:
+                        top = _top2
+                    else:
+                        y = b
+                        while y + 5 <= h and _band_dark_frac(im, w, h, y, 5) >= 0.02:
+                            y += 5
+                        top = y
+                else:
+                    body_end = b             # 机身暗带顶到 12% 内：标题不存在
+            # 机身暗带底部（表格上沿闸的锚点）：top 之下最后一个深色 run 的末尾
+            _rc, _rcur = 0, None
+            for y3 in range(max(top, int(h * 0.12)), int(h * 0.92), 10):
+                if _dark10(y3) >= 0.06:
+                    _rcur = _rcur or [y3, y3]
+                    _rcur[1] = y3
+                else:
+                    if _rcur and _rcur[1] - _rcur[0] >= 20:
+                        _rc = _rcur[1]
+                    _rcur = None
+            if _rcur and _rcur[1] - _rcur[0] >= 20:
+                _rc = _rcur[1]
+            body_end = max(body_end, _rc)
         # 标题底：5px 步进走到深色<0.02（反锯齿残边一并收掉）
-        y = title_b
-        while y + 5 <= h and _band_dark_frac(im, w, h, y, 5) >= 0.02:
-            y += 5
-        top = y
-        # 参数表上沿：最左 5% 宽灰底标签格，连续 2 带命中
+        if not _slice:
+            y = title_b
+            while y + 5 <= h and _band_dark_frac(im, w, h, y, 5) >= 0.02:
+                y += 5
+            top = y
+        # 参数表上沿
         hit, n = None, 0
-        for y2 in range(top + 30, int(h * 0.99), 10):
-            band = im.crop((0, y2, max(1, int(w * 0.05)), min(y2 + 10, h)))
-            px = list(band.getdata())
-            gray = (sum(1 for r, g, b in px
-                        if 120 <= min(r, g, b) and max(r, g, b) <= 240)
-                    / float(len(px))) if px else 0.0
-            if gray >= 0.30:
-                n += 1
-                if n >= 2:
-                    hit = y2 - 10
-                    break
-            else:
-                n = 0
-        bottom = (hit - 8) if hit else h     # 表格前留 8px 白边；没表格=裁到底
-        if bottom - top < h * 0.10:
-            bottom = h                       # 裁出来太矮=识别异常，宁可多留不空卡
+        if _slice:
+            # 整宽浅灰底连续 2 带（切片表格居中，左缘 5% 检测失效），
+            # 且必须在机身暗带之下（银色机身整片灰底会被误当表格）
+            for y2 in range(top + 30, h - 10, 8):
+                if y2 <= body_end + 15:
+                    continue
+                band = im.crop((0, y2, w, min(y2 + 8, h)))
+                px = list(band.getdata())
+                gray = (sum(1 for r, g, b in px
+                            if 150 <= min(r, g, b) and max(r, g, b) <= 245)
+                        / float(len(px))) if px else 0.0
+                if gray >= 0.30:
+                    n += 1
+                    if n >= 2:
+                        hit = y2
+                        break
+                else:
+                    n = 0
+            bottom = (hit - 16) if hit else h    # 表格前留 16px（表格顶边框线也剔掉）
+            if bottom - top < h * 0.15:
+                return None                  # 裁出来太矮=识别异常，原样保底
+        else:
+            # 最左 5% 宽灰底标签格，连续 2 带命中
+            for y2 in range(top + 30, int(h * 0.99), 10):
+                band = im.crop((0, y2, max(1, int(w * 0.05)), min(y2 + 10, h)))
+                px = list(band.getdata())
+                gray = (sum(1 for r, g, b in px
+                            if 120 <= min(r, g, b) and max(r, g, b) <= 240)
+                        / float(len(px))) if px else 0.0
+                if gray >= 0.30:
+                    n += 1
+                    if n >= 2:
+                        hit = y2 - 10
+                        break
+                else:
+                    n = 0
+            bottom = (hit - 8) if hit else h     # 表格前留 8px 白边；没表格=裁到底
+            if bottom - top < h * 0.10:
+                bottom = h                   # 裁出来太矮=识别异常，宁可多留不空卡
         out = os.path.join(os.path.dirname(src) or ".", "_detail_size_crop.png")
         im.crop((0, top, w, bottom)).save(out)
         if log:
-            log("详情长图尺寸区自动裁剪：y=%d→%d（只留线稿区，标题/参数表剔除）"
-                % (top, bottom))
+            log("详情长图尺寸区自动裁剪（%s）：y=%d→%d（只留线稿区，标题/参数表剔除）"
+                % ("切片" if _slice else "长图", top, bottom))
         return out
     except Exception:
         return None
@@ -730,8 +824,14 @@ _PARAM_TAIL_KEYS = ("电压", "频率", "净重", "毛重", "重量")
 
 # 2026-11-27 晚 ZQD100F 二次实锤：props 原始表混进「发货地/销售平台」电商元数据——
 # 不是机器参数，上卡就是垃圾；键名一票否决（值不判，键对了一律不收）。
+# 2026-12-11 BCD-500WLCFD8FVAU1 实锤（用户令「文案写的太垃圾了」）：档案辅件行
+# （安装尺寸宽740——跟权威三围 700 直接打架、电源线长度、出口位置、瓶座、
+# 化霜输入功率、净重、毛重、面板图案）被 AI 整批挑上科科文案/参数卡——
+# 全部进键黑名单，AI 喂料池/行校验/规则精选三条路径同闸。
 _PARAM_JUNK_KEY_RE = re.compile(
-    r"发货地|发货|销售平台|销售渠道|平台|商品编号|货号|条形码|条码|包装清单|清单")
+    r"发货地|发货|销售平台|销售渠道|平台|商品编号|货号|条形码|条码|包装清单|清单"
+    r"|安装尺寸|预留|开孔|挖孔|电源线|出口位置|瓶座|化霜输入|净重|毛重"
+    r"|面板图案|包装尺寸")
 
 # 2026-11-27 ES60V-V1 实锤：环保声明 PDF 解析出 RoHS 样板文（「本表格依据SJ/T
 # 11364的规定编制」「GB/T 26572的限额要求以下」）——键值任一命中即垃圾行。
@@ -3583,8 +3683,9 @@ def _manual_overrides(mdir, log):
             except Exception:
                 size2 = None
         if _clean_sizeimg_manual(_src, si) and log:
-            log("尺寸图：用户手工放的 %s%s 优先（轻清洗整图保留 → sizeimg.jpg）" % (
-                os.path.basename(size), (" + " + os.path.basename(size2)) if size2 else ""))
+            log("尺寸图：用户手工放的 %s%s 优先（%s → sizeimg.jpg）" % (
+                os.path.basename(size), (" + " + os.path.basename(size2)) if size2 else "",
+                "已裁线稿区" if _cropped else "轻清洗整图保留"))
         if _src != size:
             try:
                 os.remove(_src)
@@ -4024,18 +4125,23 @@ def _ensure_dims(info, mdir, img_urls=None, log=None):
 
 _AI_KK_PROMPT = """你是闲鱼家电卖家「科科」的文案写手。产品：{pname}（型号 {model}）。
 
-【背景】同店另一个账号「东星斑」已经用参数干货体写过一套卖点。
-你这套是科科的，**同样以参数为主**（2026-12-03 用户令「科科的能不能也是以参数为主」），
-但挑选角度、排序、句式必须与东星斑完全错开：它先写主参数你就先写差异化参数，
-它怎么排你就换一种排法。每个数字仍然必须来自【真实数据】，一个都不许编。
+【背景】同店另一个账号「东星斑」已经写过一套卖点。
+你这套是科科的，**同样以真实参数为唯一事实来源**（2026-12-03 用户令「科科的能不能
+也是以参数为主」），但写法按 2026-12-10 用户令「文案写的一点都不是卖点的」升级为
+卖点化：利益/亮点开头、参数作佐证，不再是参数复读；挑选角度、排序、句式必须与
+东星斑完全错开。每个数字仍然必须来自【真实数据】，一个都不许编。
 
 【铁律】
 1) 只能使用【真实数据】里出现的参数、功能和数字，绝对禁止编造。参数表里没有的维度一个字都不许写。
 2) titles：只写 1 条闲鱼标题。分段式、段与段之间一个空格；不带价格、不带emoji、不带#话题；≤30字；
    必须含：品类词（烘干机/冰箱/洗衣机…照【真实数据】写）+ 型号全码 + 成色词（{fresh}）+ 服务词（全国联保/原厂正品联保）。
 3) points：正好6条卖点（印在套图卖点格和文案区）。每条≤36字，格式「短名，一句话」
-   （逗号前≤12字是格子标题，逗号后是卖点句）。每条锚定至少一个真实参数（数字或参数值进句子）；
-   以参数为主，不要生活场景、买家利益、心理感受这类渲染。不给任何示例句——
+   （逗号前≤12字是格子标题，逗号后是卖点句）。卖点化写法（2026-12-10 用户令铁律）：
+   逗号后那句必须利益/亮点开头，真实参数（参数名+数值）嵌进句子作佐证；
+   禁止「参数名，数值」式干瘪复读（参数要进句子里说话）；禁止「满足…需求」「效率出众」
+   「显著提升」「节能高效」「品质生活」「智能生活」「尽显」「彰显」这类万金油；
+   生活场景最多半句点到即止，不堆画面、不写「我觉得/真省心」第一人称感受、
+   不写「看到就回/随时在线」回复时效承诺。每条锚定至少一个真实参数（数字或参数值进句子）；
    照抄往期套路（任何品类都写「一家五口」「装得下」这类万能句）= 品类跑偏，整条毙。
    绝不许出现【真实数据】里没有的功能（禁止编「智能投放」「WIFI互联」这类）；
    品类主张必须与【真实数据】的品类一致——参数表里没有的部件/功能一个字不许写
@@ -4099,6 +4205,10 @@ def _ai_kk_copy(model, brand, cat, cap, dims, pd, info, sp, log=None):
             return False
         if _vs.startswith("×") or _vs.startswith("*"):  # 拆行右半（×宽×高）
             return False
+        # 2026-12-11 用户令「文案写的太垃圾了」：档案辅件行（安装尺寸740/电源线/
+        # 毛重/瓶座…）进过 prompt 就会被 AI 照搬上卡——与 _param_row_ok 同闸
+        if _PARAM_JUNK_KEY_RE.search(_ks):
+            return False
         return True
     _params = []
     # 2026-12-03：品类矛盾键（老脏池存量）不进 prompt——喂了 AI 就照写
@@ -4132,6 +4242,12 @@ def _ai_kk_copy(model, brand, cat, cap, dims, pd, info, sp, log=None):
                "若标题或品类词与参数表冲突（例：标题写烘干机，参数表是 制热水能力/水箱/"
                "热泵制热 → 热泵热水器），一律按参数表品类写卖点，标题里的错误品类词"
                "绝不带进卖点。\n")
+    # 2026-12-11 用户令「文案写的太垃圾了」：卖点选材纪律——性能参数优先，辅件行
+    # （已在池里剔除）即使 AI 自己想起来也不许写
+    prompt += ("\n【卖点选材纪律】卖点必须优先从性能参数里挑（容量/容积/能效等级/"
+               "噪音/变频/风冷无霜/制冷方式/控温方式/变温空间/杀菌/压缩机/冷冻能力），"
+               "每条都要真实参数佐证；安装尺寸/电源线/净重毛重/面板图案这类辅件与"
+               "外观行不是卖点，一条都不许出现在标题和卖点里。\n")
     # 2026-12-02 用户令「两列写的是一样的」实锤（8套/920W/水效2级 换皮复读）：
     # 东星斑/文案三已落库的「数字+单位」参数事实，科科重跑时绝不许再围绕它写。
     try:
@@ -4216,8 +4332,17 @@ def _ai_kk_copy(model, brand, cat, cap, dims, pd, info, sp, log=None):
                        + " " + "".join(str(x) for x in (sp or ()))    # 官网卖点原文也算证据
                        + " " + str(info.get("pname") or ""))
     _pts_ok = []
+    # 2026-12-11 用户令「文案写的太垃圾了」：万能句硬闸（prompt 点名禁的「一家五口」
+    # Z1-9B 照写不误——prompt 管不住的就用代码闸）
+    _KK_CLICHE_RE = re.compile(
+        r"一家五口|一家三口|装得下|满足.{0,8}需求|效率出众|显著提升|优化布局|"
+        r"稳定运行|节能高效|环保高效|表现出众|品质生活|智能生活|生活新选择|"
+        r"尽显|彰显|臻|赋能|无忧")
     for _p in points:
         _nums = [n for n in re.findall(r"\d+(?:\.\d+)?", str(_p)) if len(n) >= 2]
+        # 2026-12-11 BCD-500 实锤「温度波动小于±1℃」——1 位数带 ℃/% 单位照样是
+        # 编造，单位数字一并入查（整串「1℃」必须在参数池里有据）
+        _nums += re.findall(r"\d+(?:\.\d+)?[℃°％%]", str(_p))
         if not all(n in _fact_txt for n in _nums):
             log("科科卖点防编剔除（数字无据）：%s" % _p)
             continue
@@ -4227,6 +4352,9 @@ def _ai_kk_copy(model, brand, cat, cap, dims, pd, info, sp, log=None):
                    ("一级能效", ("一级", "1级", "能效")), ("二级能效", ("二级", "2级", "能效")),
                    ("三重", ("三重",)), ("双重", ("双重",)), ("国家级", ("国家级",)))
         _bad = False
+        if _KK_CLICHE_RE.search(str(_p)):
+            log("科科卖点万金油剔除：%s" % _p)
+            _bad = True
         for _w, _ev in _pledge:
             if _w in _p and not any(e in _fact_txt for e in _ev):
                 log("科科卖点防编剔除（承诺词无据）：%s" % _p)
@@ -6009,7 +6137,8 @@ def generate(model, force=0, log=None, chain="book", copyonly=0, pickdone=0, ski
             except Exception:
                 pass
     if not _resumed:
-        log("抓参数/机图（顺序：官网→说明书站→欣盛，限速潜行中）…")
+        # 2026-12-11 用户令「全部都走聚水潭」：阶段文案对齐唯一源口径
+        log("抓参数/机图（唯一源：聚水潭商品档案，会话失效会停下提示登录）…")
         # copyonly=1：参数重抓（文案重出要新数据），图源不强制（选图层短路不换主图）
         info, img_urls = _gather_info(model, log, force=1 if (force and not copyonly) else 0)
         # 尺寸补漏（2026-10-29 用户令「一个机器怎么可能没有尺寸」；2026-11-23 新链：

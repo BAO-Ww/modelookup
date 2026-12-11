@@ -3378,7 +3378,50 @@ def generate(model, kind='l', force=0, log=None):
             return res
         except Exception:
             pass
-    if kind == 'z':
+    # 2026-12-11 用户令「全部都走聚水潭的」：文案素材同口径——绑定过聚水潭的机器
+    # 先打聚水潭商品档案（参数/图一体，权威三围在里面），命中即整包接管，
+    # 官网/欣盛/说明书站/中关村层全跳；没抓到就停下提示登录（同 kitset 唯一源闸，
+    # 绝不静默换源退旧链——12-10 实锤：静默退说明书 → 权威三围丢了三格全空）。
+    # 完全没绑定聚水潭的机器维持旧链（官网/说明书保底）。
+    _jdata = None
+    _jerr = None
+    _is_bound = False
+    try:
+        import jsh as _cjsh
+        _is_bound = _cjsh.bound()
+        if _is_bound:
+            if not _cjsh.logged_in():
+                if not _cjsh.ensure_login(log):
+                    raise _cjsh.JshAuthError("聚水潭等待人工绑定（窗口已打开）")
+            _jinfo, _jimgs = _cjsh.gather(model, log)
+            if _jinfo:
+                _jdata = {'source': '聚水潭',
+                          'brand': str(_jinfo.get('brand') or ''),
+                          'pname': str(_jinfo.get('title') or model),
+                          'price': '', 'url': '',
+                          'groups': [("参数", list(_jinfo.get("props") or []))],
+                          'sellpoints': [],
+                          'imgs': [u for u, _t in (_jimgs or [])]}
+                if _jinfo.get('cat'):
+                    _jdata['cat'] = str(_jinfo['cat'])
+                # 2026-12-11 用户令「读取他的详细图来写文案」：详情长图 OCR 素材
+                # （gather 挂在 selling）直接当卖点原文喂 AI
+                _jsp = [str(x).strip() for x in (_jinfo.get('selling') or []) if str(x).strip()]
+                if _jsp:
+                    _jdata['sellpoints'] = _jsp[:20]
+                log("文案素材接管：聚水潭商品档案（参数 %d 条，图 %d 张）"
+                    % (len(_jinfo.get("props") or []), len(_jdata['imgs'])))
+    except Exception as _je:
+        _jerr = _je
+        log("文案聚水潭源没抓到：%s" % _je)
+    if _jerr is not None and _is_bound:
+        raise RuntimeError(
+            "聚水潭是唯一商品源：文案素材没抓到（%s）——请先完成聚水潭登录"
+            "（窗口已打开就输验证码点登录），按用户令不退官网/欣盛旧链" % _jerr)
+    if _jdata is not None:
+        data = _jdata
+        log("按用户令跳过官网/欣盛/说明书站层（聚水潭为唯一商品源，文案素材）")
+    elif kind == 'z':
         # 婷宝版配文专用老链（2026-11-23 用户令「宝是宝婷是婷」分家）：官网+欣盛，
         # v3.0.87 原版行为；宝三文案（l/s/x）走下面的官网→说明书新链，互不影响
         data = fetch_official(model, log)

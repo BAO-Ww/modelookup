@@ -651,6 +651,75 @@ def _manuals(det, log=None):
     return uniq
 
 
+def detail_texts(model, img_urls, log=None):
+    """详情长图 OCR 成文案素材（2026-12-11 用户令「读取他的详细图来写文案」）。
+    聚水潭介绍图是 980×长图（本地 src_8_* 切片那种），完整营销详情——卖点文案/
+    规格表全在图里，比档案参数更全。全量下载 → 长图（h/w≥2.5）1500px 分块
+    RapidOCR（复用 kitset 引擎与 path+mtime 缓存：切片落盘路径稳定，蓝底/文案
+    两 job 第二次直接命中缓存零推理）→ 行清洗（≥4 字含中文、去重、≤40 行）。
+    结果挂 info["selling"]——科科 sp 与文案 sellpoints 都吃这个池。
+    失败返回 []，绝不挡主源。"""
+    key = re.sub(r"\s+", "", str(model or ""))
+    if key in _DT_CACHE:
+        return _DT_CACHE[key]
+    out = []
+    try:
+        import kitset as _ks        # 惰性：复用 RapidOCR 引擎与缓存，无环（各自函数内 import）
+        from PIL import Image
+        ddir = os.path.join(wp(""), "jsh_ocr", key)
+        os.makedirs(ddir, exist_ok=True)
+        seen = set()
+        idx = 0
+        for u in (img_urls or []):
+            u = str(u or "")
+            if not u.startswith("http"):
+                continue
+            try:
+                req = urllib.request.Request(u, headers={"User-Agent": _UA})
+                op = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+                    urllib.request.HTTPSHandler(context=_ssl_unverified()))
+                with op.open(req, timeout=30) as r:
+                    data = r.read()
+                im = Image.open(io.BytesIO(data)).convert("RGB")
+            except Exception:
+                continue
+            w, h = im.size
+            if h < w * 2.5 or h < 2400:
+                continue              # 主图/方图，不是详情长图
+            _CH, _OV = 1500, 80
+            y0 = 0
+            while y0 < h - 200:
+                idx += 1
+                fp = os.path.join(ddir, "slice_%d.png" % idx)
+                if not os.path.isfile(fp):   # 落盘稳定 → 同路径同 mtime 命中缓存
+                    im.crop((0, y0, w, min(y0 + _CH, h))).save(fp)
+                for _box, _tx in _ks._ocr_img_items(fp):
+                    t = re.sub(r"\s+", "", str(_tx))
+                    if len(t) < 4 or t in seen:
+                        continue
+                    if not re.search(r"[\u4e00-\u9fff]", t):
+                        continue             # 纯数字/符号行不要
+                    seen.add(t)
+                    out.append(str(_tx).strip())
+                y0 += _CH - _OV
+        out = out[:40]
+        if out and log:
+            log("聚水潭详情图 OCR：%d 行素材进卖点池（文案从详情图来）" % len(out))
+    except Exception as e:
+        if log:
+            log("详情图 OCR 失败（不影响主源）：%s" % str(e)[:120])
+    _DT_CACHE[key] = out
+    return out
+
+
+_DT_CACHE = {}
+
+
+def _ssl_unverified():
+    import ssl as _ssl
+    return _ssl._create_unverified_context()
+
+
 def gather(model, log):
     """聚水潭商品抓取主入口（对齐 fetch_official 返回形态）。
     返回 (info, img_urls)；info 含 brand/title/cat/props/manual，
@@ -730,4 +799,12 @@ def gather(model, log):
             log("聚水潭说明书 %d 份：%s" % (len(mans), mans[0][0]))
     if log:
         log("聚水潭商品：参数 %d 条，图 %d 张" % (len(info["props"]), len(img_urls)))
+    # 2026-12-11 用户令「读取他的详细图来写文案」：详情长图 OCR 进卖点池
+    # （info["selling"]——科科 sp / 文案 sellpoints 都吃这个池）
+    try:
+        _dtl = detail_texts(model, [u for u, _t in img_urls], log)
+        if _dtl:
+            info["selling"] = _dtl
+    except Exception:
+        pass
     return info, img_urls
