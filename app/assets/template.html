@@ -944,6 +944,15 @@ function _hqRowHasStock(live){
   }
   return false;
 }
+/* 纯皓群货源卡（2026-12-14 用户令「库存按皓群的用友」）：卡片货源只有皓群（单货源
+   sfrom=皓群，或多货源全部 sfrom 含皓群）时，清理数量/可卖角标跟皓群组织可用量走，
+   不再显示全仓加总（皓群总表进来的新货大多不在公布版，全仓数的就是皓群自己的仓）。 */
+function hqOnlyCard(it){
+  if (it.srcs && it.srcs.length){
+    return it.srcs.every(function(sc){ return String(sc.sfrom || '').indexOf('皓群') >= 0; });
+  }
+  return String(it.sfrom || '').indexOf('皓群') >= 0;
+}
 /* 已发布型号按发布类型的剩余可售（2026-10-09 从 pubStockWarn 抽出来，筛选「没库存」也要用）：
    正品发布看非样机/非次品仓的可用量，样机发布看样机仓；库存里查不到返回 -1（也当没库存提醒） */
 /* 2026-12-08 用户令「滞销和样机的库存，组织只取隆阳的，皓群还是皓群的」：
@@ -3857,9 +3866,14 @@ function sellStatusOf(it, live){
   if (extStockFree(it)){
     q = isNum(it.lq) ? +it.lq : (isNum(it.sq) ? +it.sq : 0);
   } else if (live && isNum(live.a)){
-    /* 2026-12-14 用户令：皓群组织的货不是我的货——可卖角标跟「我的量」走 */
+    /* 2026-12-14 用户令：皓群组织的货不是我的货——可卖角标跟「我的量」走；
+       但纯皓群货源卡（皓群总表进来的货）整卡都是皓群货源，有皓群货就能卖 → 跟皓群量 */
     var _hqAll = hqLeftOf(live, null);
-    q = Math.max(0, Math.round(+live.a) - (_hqAll == null ? 0 : Math.round(_hqAll)));
+    if (hqOnlyCard(it)){
+      q = _hqAll == null ? Math.round(+live.a) : Math.round(_hqAll);
+    } else {
+      q = Math.max(0, Math.round(+live.a) - (_hqAll == null ? 0 : Math.round(_hqAll)));
+    }
   } else if (STOCKDATA && STOCKDATA.stock && Object.keys(STOCKDATA.stock).length){
     q = 0;
   } else {
@@ -4059,7 +4073,13 @@ function renderItem(it){
       /* 豁免名单（HM夏/美的/容声/科沃斯）：不走用友库存，永远按表里的计划清理量显示，不报「已无库存」 */
       qn = (isNum(it.lq) ? it.lq : (isNum(it.sq) ? it.sq : null));
     }
-    else if (live && isNum(live.a)) qn = Math.round(live.a);
+    else if (live && isNum(live.a)){
+      qn = Math.round(live.a);
+      if (hqOnlyCard(it)){                     /* 2026-12-14 用户令：皓群货源卡的库存按皓群的用友 */
+        var _hqn = hqLeftOf(live, null);
+        if (_hqn != null) qn = Math.round(_hqn);
+      }
+    }
     else if (STOCKDATA && STOCKDATA.stock && Object.keys(STOCKDATA.stock).length){ qn = 0; qnT = ' title="用友实时库存里已经没有这台了（0 台）；下面数字是价格表里的计划清理量，不是库存"'; }
     else qn = (isNum(it.lq) ? it.lq : (isNum(it.sq) ? it.sq : null));
     if (pok('p_qty') && qn != null) g.push('<div class="pr qty"' + qnT + '><span>清理数量</span><b'

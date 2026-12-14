@@ -15,7 +15,7 @@ from paths import rp
 import secstore                       # 2026-11-26 读表走内存解密（盘上是 KDX1 密文）
 from state import _tick
 from xlsx_core import col_of, header_map, nc, rows_of, sc
-from parsers_haier import parse_clean, parse_price
+from parsers_haier import parse_clean, parse_price, parse_hq_price
 
 # 「美的」sheet 是自己维护的固定格式：r1 表头、数据 r2+。列序写死并做校验 ——
 # 不能走 header_map，因为表头里「0.016」会被 _is_placeholder_label 当成日期序列号
@@ -112,6 +112,14 @@ def load_records_from_path(path):
             mrecs = parse_meidi(wb["美的"])
             print("  美的 %d 条" % len(mrecs))
             recs += mrecs
+        # 「皓群总表」页（2026-12-14 用户令：价格表里新加的皓群价格表，sheet 名带月份如
+        # 「26.12皓群总表」）：批发价=店长价就是货价（from_src=皓群 → 卡片「价格含税·皓群」），
+        # 库存跟皓群组织的用友走（前端 hqLeftOf/_zpSrcOk 皓群分流已有）。美的页同款模式。
+        nhq = pick_sheet(names, "皓群总表")
+        if nhq:
+            hrecs = parse_hq_price(wb[nhq])
+            print("  皓群总表 %d 条" % len(hrecs))
+            recs += hrecs
         # 「现存量10.6」不再解析（2026-10 改版：库存/仓库全部走用友实时接口）
         return recs, ""
 
