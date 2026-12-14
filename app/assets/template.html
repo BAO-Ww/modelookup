@@ -905,6 +905,45 @@ function extStockFree(it){
   if ((r.ext_free_brands || []).indexOf(it.b) >= 0) return true;
   return String(it.sfrom || '').trim() === (r.ext_free_source || 'HM夏');   // 货源 HM夏
 }
+/* ---------- 皓群组织货盘分家 + 样机族仓型（2026-12-14 用户令，CWC10-B9BKU1 实锤）----------
+   组织=广州皓群电器有限公司（HQ_ORG）名下的仓是皓群的货，不是「我的货」——
+   卡片显价、价格类型归型、发布剩余可售、可卖角标一律跟「我的量」= 仓型总量 − 皓群量 走。
+   旧快照没组织字段时退仓名含「皓群」粗判；明细里完全分不出时返回 null：不瞎扣，维持旧行为。 */
+/* 样机族仓型（2026-11-25「特价仓也是样机仓」；2026-12-14「待发仓也是样机的库存」：
+   待发仓/待送仓都并入——数据侧历史仓型叫「待送仓」，用户口中「待发仓」俩名字都接住） */
+var YJ_TYPES = ['样机仓', '特价仓', '待发仓', '待送仓'];
+/* 仓型合计：tys 传仓型数组，按 live.wt 求和（wt 没有该键按 0）；live/wt 缺失返回 null */
+function wtSumOf(live, tys){
+  if (!live || !live.wt) return null;
+  var n = 0;
+  for (var i = 0; i < tys.length; i++) n += (+live.wt[tys[i]] || 0);
+  return n;
+}
+/* 皓群组织可用量：ty 传仓型（'正品仓'）或仓型数组（YJ_TYPES）按仓型分口，不传算全仓。
+   返回 null = 分不出组织（明细行都没带组织、仓名也不带皓群），调用方按「不扣」处理。 */
+function hqLeftOf(live, ty){
+  var tys = ty == null ? null : (Array.isArray(ty) ? ty : [ty]);
+  var ws = (live && live.whs) || [], n = 0, any = false;
+  for (var i = 0; i < ws.length; i++){
+    var e = ws[i];
+    if (!e || !(+e.n > 0)) continue;
+    if (tys && tys.indexOf(e.t) < 0) continue;
+    if (e.o){ any = true; if (String(e.o).indexOf(HQ_ORG) >= 0) n += +e.n; }
+    else if (e.w && String(e.w).indexOf('皓群') >= 0){ n += +e.n; any = true; }
+  }
+  return any ? n : null;
+}
+/* 皓群行级有货（旧快照分不出组织时的兜底，跟卡片 _hpHasStock 同款） */
+function _hqRowHasStock(live){
+  var ws = (live && live.whs) || [];
+  for (var i = 0; i < ws.length; i++){
+    var e = ws[i];
+    if (!e || !(+e.n > 0)) continue;
+    if (e.o){ if (String(e.o).indexOf(HQ_ORG) >= 0) return true; }
+    else if (e.w && String(e.w).indexOf('皓群') >= 0) return true;
+  }
+  return false;
+}
 /* 已发布型号按发布类型的剩余可售（2026-10-09 从 pubStockWarn 抽出来，筛选「没库存」也要用）：
    正品发布看非样机/非次品仓的可用量，样机发布看样机仓；库存里查不到返回 -1（也当没库存提醒） */
 /* 2026-12-08 用户令「滞销和样机的库存，组织只取隆阳的，皓群还是皓群的」：
@@ -929,7 +968,7 @@ function lsStockSplit(live){
   });
   return r;
 }
-function pubLeftOf(mo, kind, name, code){
+function pubLeftOf(mo, kind, name, code, hqSrc){
   /* 豁免名单（货源 HM夏 / 美的 / 容声 / 科沃斯）恒有货——用友里查不到不算数 */
   for (var _xi = 0; _xi < ALL.length; _xi++){
     if (ALL[_xi].mo === mo && extStockFree(ALL[_xi])) return 1;
@@ -954,7 +993,20 @@ function pubLeftOf(mo, kind, name, code){
       _sp.ly.forEach(function(x){ _sum += (+x.n || 0); });
       return Math.round(_sum);
     }
-    return isNum(live.a) ? Math.round(live.a) : 0;
+    /* 2026-12-14 用户令「皓群的货不是我的货」（CWC10-B9BKU1 实锤）：全仓口径扣皓群组织量；
+       hqSrc=true（发布挂皓群货源口径）时皓群量算数，不减。隆顺仓等自有仓不扣（BCD-501 不复发）。
+       正品发布（kind!=='s'）还不拿样机族（样机/特价/待发/待送）的货充数——
+       正品全在皓群、剩的全在样机仓时照样要报没货。 */
+    var _pa = isNum(live.a) ? Math.round(live.a) : 0;
+    if (!hqSrc){
+      var _phq = hqLeftOf(live, null);
+      if (_phq != null) _pa -= Math.round(_phq);
+    }
+    if (kind !== 's'){
+      var _pyj = wtSumOf(live, YJ_TYPES);
+      if (_pyj > 0) _pa -= _pyj;
+    }
+    return Math.max(0, _pa);
   }
   if (STOCKDATA && STOCKDATA.stock && Object.keys(STOCKDATA.stock).length) return 0;
   var it = null;
@@ -3805,7 +3857,9 @@ function sellStatusOf(it, live){
   if (extStockFree(it)){
     q = isNum(it.lq) ? +it.lq : (isNum(it.sq) ? +it.sq : 0);
   } else if (live && isNum(live.a)){
-    q = Math.round(+live.a);
+    /* 2026-12-14 用户令：皓群组织的货不是我的货——可卖角标跟「我的量」走 */
+    var _hqAll = hqLeftOf(live, null);
+    q = Math.max(0, Math.round(+live.a) - (_hqAll == null ? 0 : Math.round(_hqAll)));
   } else if (STOCKDATA && STOCKDATA.stock && Object.keys(STOCKDATA.stock).length){
     q = 0;
   } else {
@@ -3842,14 +3896,27 @@ function renderItem(it){
      正品仓有货 → 显 价格含税+滞销族（滞销机就在正品仓）；样机仓有货 → 显 样机族。
      正品仓没货 → 价格含税+滞销族整族不显示；样机仓没货 → 样机族整族不显示。
      实时库存没拉到 / 豁免名单 → 全显示（不乱藏）。 */
-  var _hasZP = !extStockFree(it) && live && live.wt && +live.wt['正品仓'] > 0;
+  /* 2026-12-14 用户令（CWC10-B9BKU1 实锤）：皓群组织的货不是我的货——
+     正品货全在皓群组织名下时，我的价格含税/滞销价不能当有货显示，发布要提示没货。
+     「我的量」= 仓型总量 − 皓群组织量（旧快照分不出组织时退仓名粗判，再分不出不瞎扣）。
+     家族闸 = 我的量或皓群量任一有货（皓群货源格才能跟着亮）；
+     价格含税跟纯我的量；清理价/出库奖励按货源分流（皓群货源跟皓群量，其它跟我的量）。 */
+  var _hqZP = live ? hqLeftOf(live, '正品仓') : null;
+  var _hqYJsum = live ? hqLeftOf(live, YJ_TYPES) : null;   /* 样机族（样机/特价/待发/待送）皓群量 */
+  var _myZP = (live && live.wt) ? Math.max(0, +live.wt['正品仓'] - (_hqZP == null ? 0 : _hqZP)) : null;
+  var _wtYJ = live && live.wt ? wtSumOf(live, YJ_TYPES) : null;
+  var _myYJ = (_wtYJ != null) ? Math.max(0, _wtYJ - (_hqYJsum == null ? 0 : _hqYJsum)) : null;
+  var _mineZP = _myZP == null || _myZP > 0;    /* 价格含税跟我的量（库存没拉到/分不出 → 不乱藏） */
+  var _mineYJ = _myYJ == null || _myYJ > 0;
+  var _hasZP = !extStockFree(it) && live && live.wt && +live.wt['正品仓'] > 0 && (_mineZP || (_hqZP != null && _hqZP > 0));
   /* 2026-11-25 用户令「JC-B库 特价仓这个也是样机仓啊」：特价仓型的货也是样机——
      LES60H-AC5 实锤，货在 JC-B库（仓型=特价仓）时 wt 里没有「样机仓」键，
-     样机清理价/出库奖励整族被藏，卡上只剩清理数量没有价。特价仓并入样机族闸，
-     汇总/库存牌仍按真实仓型显示「特价仓」不混叫。 */
-  var _hasYJ = !extStockFree(it) && live && live.wt && (+live.wt['样机仓'] > 0 || +live.wt['特价仓'] > 0);
-  var _hideZL = !_hasZP;      /* 正品仓没货 → 价格含税+滞销族（滞销清理价/滞销出库奖励）藏 */
-  var _hideYJ = !_hasYJ;      /* 样机仓没货 → 样机族（样机清理价/样机出库奖励）藏 */
+     样机清理价/出库奖励整族被藏，卡上只剩清理数量没有价。特价仓并入样机族闸。
+     2026-12-14 用户令「待发仓的也是定义样机的库存」：待发仓/待送仓一并并入（YJ_TYPES），
+     汇总/库存牌仍按真实仓型显示「特价仓/待发仓」不混叫。 */
+  var _hasYJ = !extStockFree(it) && live && live.wt && wtSumOf(live, YJ_TYPES) > 0 && (_mineYJ || (_hqYJsum != null && _hqYJsum > 0));
+  var _hideZL = !_hasZP;      /* 正品族谁都没货（我的+皓群） → 价格含税+滞销族（滞销清理价/滞销出库奖励）藏 */
+  var _hideYJ = !_hasYJ;      /* 样机族谁都没货 → 样机族（样机清理价/样机出库奖励）藏 */
   /* 2026-11-21 用户令（晚二改，实锤截图）：皓群货盘的价格跟「组织」走——
      用友现存量每行带组织（org_name），组织=「广州皓群电器有限公司」的仓有货才是皓群的库存。
      实锤：皓群最大的仓「广州统仓统配ZP仓」仓名里根本没有皓群二字；
@@ -3872,15 +3939,26 @@ function renderItem(it){
      名下可用量求和；_ty 传「正品仓/样机仓」按仓型分口（跟藏价口径一致：
      滞销清理价跟正品仓、样机清理价跟样机仓）。旧快照没组织字段返回 null，格子不标台数。 */
   var _hqCnt = function(_ty){
+    var _tys = _ty == null ? null : (Array.isArray(_ty) ? _ty : [_ty]);
     var _ws = (live && live.whs) || [], _n = 0, _any = false;
     for (var _i = 0; _i < _ws.length; _i++){
       var _e = _ws[_i];
       if (_e && _e.o){
         _any = true;
-        if (String(_e.o).indexOf(_HQ_ORG) >= 0 && +_e.n > 0 && (!_ty || _e.t === _ty)) _n += +_e.n;
+        if (String(_e.o).indexOf(_HQ_ORG) >= 0 && +_e.n > 0 && (!_tys || _tys.indexOf(_e.t) >= 0)) _n += +_e.n;
       }
     }
     return _any ? _n : null;
+  };
+  /* 2026-12-14 用户令：清理价/出库奖励按货源分流——皓群货源跟皓群组织量，
+     其它货源（隆阳等）跟我的量。皓群格在旧快照分不出组织时退行级粗判（_hpHasStock）。 */
+  var _zpSrcOk = function(hp){
+    if (String(hp || '').indexOf('皓群') < 0) return _mineZP;
+    return _hqZP != null ? _hqZP > 0 : _hpHasStock(hp);
+  };
+  var _yjSrcOk = function(hp){
+    if (String(hp || '').indexOf('皓群') < 0) return _mineYJ;
+    return _hqYJsum != null ? _hqYJsum > 0 : _hpHasStock(hp);
   };
   if (it._md){
     if (pok('p_mh') && isNum(it.mh)) { g.push(prCell('拿货价 · 慧买卖', it.mh, 'hot', '拿货价·慧买卖')); hot = it.mh; }
@@ -3897,19 +3975,19 @@ function renderItem(it){
   } else {
     /* 价格含税固定排第一（2026-10-10 用户要求），后面跟清理价一排；0 = 没填价，不当真数字显示/归型 */
     /* 多货源合并卡（2026-10-10 晚）：价格含税每个货源各一格，格头注明货源 */
-    if (!_hideZL){   /* 2026-11-21：只有样机仓有货时，正品价格含税不显示 */
+    if (!_hideZL){   /* 2026-12-14：外层只管家族闸（谁都没货才藏）；每格再按货源分流——皓群货源跟皓群量，其它跟我的量 */
     if (it.srcs && it.srcs.length > 1){
       it.srcs.forEach(function(sc){
-        if (pok('p_pt') && isNum(sc.pt) && sc.pt > 0) g.push(prCell('价格含税·' + (sc.sfrom || '未标货源'), sc.pt, 'tax', '价格含税（' + (sc.sfrom || '未标货源') + '）'));
+        if (pok('p_pt') && isNum(sc.pt) && sc.pt > 0 && _zpSrcOk(sc.sfrom)) g.push(prCell('价格含税·' + (sc.sfrom || '未标货源'), sc.pt, 'tax', '价格含税（' + (sc.sfrom || '未标货源') + '）'));   /* 2026-12-14：跟货源分流 */
       });
-    } else if (pok('p_pt') && isNum(it.pt) && it.pt > 0) g.push(prCell('价格含税', it.pt, 'tax', '价格含税'));
+    } else if (pok('p_pt') && isNum(it.pt) && it.pt > 0 && _zpSrcOk(it.sfrom)) g.push(prCell('价格含税', it.pt, 'tax', '价格含税'));   /* 2026-12-14：货源是皓群跟皓群量，其它跟我的量 */
     }
     /* 多货源清理明细（2026-11-09 用户令）：隆阳 + 皓群货盘是两个拿货价，两个都显示不能只留一个；
        主价 = 最后一行（lsrcs/ssrcs 末条），挂 hot 供计算器，其它货源并列不抢 hot */
     if (!_hideZL){   /* 2026-11-21：只有样机仓有货时，滞销清理价不显示 */
     if (it.lsrcs && it.lsrcs.length > 1){
       it.lsrcs.forEach(function(_s, _i){
-        if (!pok('p_lpz') || !_hpHasStock(_s.hp)) return;   /* 2026-11-21：皓群货盘跟皓群仓走 */
+        if (!pok('p_lpz') || !_zpSrcOk(_s.hp)) return;   /* 2026-12-14：皓群货源跟皓群量、其它货源跟我的量 */
         if ((isNum(_s.p) && _s.p > 0) || _s.p === '送'){
           var _nm = '滞销清理价·' + (_s.hp || '隆阳');
           var _cr = '';   /* 2026-11-21 用户令：皓群格右下角标皓群正品仓台数 */
@@ -3919,7 +3997,7 @@ function renderItem(it){
           if (_main) hot = isNum(_s.p) ? _s.p : 0;
         }
       });
-    } else if (pok('p_lpz') && _hpHasStock(it.lhp) && ((isNum(it.lpz) && it.lpz > 0) || it.lpz === '送')) {
+    } else if (pok('p_lpz') && _zpSrcOk(it.lhp) && ((isNum(it.lpz) && it.lpz > 0) || it.lpz === '送')) {
       var _lnm = '滞销清理价' + (it.lhp ? '·' + it.lhp : '');   /* 2026-11-21 用户令：单货源也标货盘名 */
       var _lcr = '';
       if (it.lhp && it.lhp.indexOf('皓群') >= 0 && _hqCnt('正品仓') != null) _lcr = _hqCnt('正品仓') + '台';
@@ -3929,20 +4007,20 @@ function renderItem(it){
     if (!_hideYJ){   /* 2026-11-21：只有正品仓有货时，样机清理价不显示 */
     if (it.ssrcs && it.ssrcs.length > 1){
       it.ssrcs.forEach(function(_s, _i){
-        if (!pok('p_spz') || !_hpHasStock(_s.hp)) return;   /* 2026-11-21：皓群货盘跟皓群仓走 */
+        if (!pok('p_spz') || !_yjSrcOk(_s.hp)) return;   /* 2026-12-14：皓群货源跟皓群量、其它货源跟我的量 */
         if ((isNum(_s.p) && _s.p > 0) || _s.p === '送'){
           var _nm = '样机清理价·' + (_s.hp || '隆阳');
-          var _cr = '';   /* 2026-11-21 用户令：皓群格右下角标皓群样机仓台数 */
-          if (_s.hp && _s.hp.indexOf('皓群') >= 0 && _hqCnt('样机仓') != null) _cr = _hqCnt('样机仓') + '台';
+          var _cr = '';   /* 2026-11-21 用户令：皓群格右下角标皓群样机族台数（含特价/待发/待送） */
+          if (_s.hp && _s.hp.indexOf('皓群') >= 0 && _hqCnt(YJ_TYPES) != null) _cr = _hqCnt(YJ_TYPES) + '台';
           var _main = (_i === it.ssrcs.length - 1);
           g.push(prCell(_nm, _s.p, (hot == null && _main) ? 'hot' : '', _nm, _cr));
           if (hot == null && _main) hot = isNum(_s.p) ? _s.p : 0;
         }
       });
-    } else if (pok('p_spz') && _hpHasStock(it.shp) && ((isNum(it.spz) && it.spz > 0) || it.spz === '送')) {
+    } else if (pok('p_spz') && _yjSrcOk(it.shp) && ((isNum(it.spz) && it.spz > 0) || it.spz === '送')) {
       var _snm = '样机清理价' + (it.shp ? '·' + it.shp : '');   /* 2026-11-21 用户令：单货源也标货盘名 */
       var _scr = '';
-      if (it.shp && it.shp.indexOf('皓群') >= 0 && _hqCnt('样机仓') != null) _scr = _hqCnt('样机仓') + '台';
+      if (it.shp && it.shp.indexOf('皓群') >= 0 && _hqCnt(YJ_TYPES) != null) _scr = _hqCnt(YJ_TYPES) + '台';
       g.push(prCell(_snm, it.spz, hot == null ? 'hot' : '', _snm, _scr)); if (hot == null) hot = isNum(it.spz) ? it.spz : 0;
     }
     }
@@ -3956,22 +4034,22 @@ function renderItem(it){
        多货源（2026-11-09 用户令二改）：奖励也逐货源各一格，格头注明隆阳/皓群货盘；
        点了哪格按哪格的金额算（data-bnlb 存点中那格的值），回显高亮金额匹配的那格 */
     var _bnr = MARKED[it.c] && MARKED[it.c].bn || null;
-    var _bnCells = function(_ss, _lbl, _mv, _perm, _bk, _soloHp){
+    var _bnCells = function(_ss, _lbl, _mv, _perm, _bk, _soloHp, _okfn){
       if (!_ss || _ss.length < 2){                      /* 单货源：维持原样一格 */
-        if (pok(_perm) && isNum(_mv) && _mv > 0 && _hpHasStock(_soloHp))
+        if (pok(_perm) && isNum(_mv) && _mv > 0 && _okfn(_soloHp))
           g.push(prCell(_lbl + '出库奖励' + (_soloHp ? '·' + _soloHp : ''), _mv,
                         'bonus' + (_bnr && +_bnr[_bk] > 0 ? ' on' : ''), 'bonus-' + _bk));
         return;
       }
       _ss.forEach(function(_s){
-        if (!pok(_perm) || !isNum(_s.rb) || _s.rb <= 0 || !_hpHasStock(_s.hp)) return;   /* 2026-11-21：皓群货盘跟皓群仓走 */
+        if (!pok(_perm) || !isNum(_s.rb) || _s.rb <= 0 || !_okfn(_s.hp)) return;   /* 2026-12-14：皓群货源跟皓群量、其它货源跟我的量 */
         var _nm = _lbl + '出库奖励·' + (_s.hp || '隆阳');
         var _on = _bnr && +_bnr[_bk] > 0 && +_bnr[_bk] === +_s.rb;
         g.push(prCell(_nm, _s.rb, 'bonus' + (_on ? ' on' : ''), 'bonus-' + _bk));
       });
     };
-    if (!_hideZL) _bnCells(it.lsrcs, '滞销', it.lb, 'p_lb', 'lb', it.lhp);   /* 2026-11-21：跟滞销清理价同进退 */
-    if (!_hideYJ) _bnCells(it.ssrcs, '样机', it.sb, 'p_sb', 'sb', it.shp);   /* 2026-11-21：跟样机清理价同进退 */
+    if (!_hideZL) _bnCells(it.lsrcs, '滞销', it.lb, 'p_lb', 'lb', it.lhp, _zpSrcOk);   /* 2026-11-21：跟滞销清理价同进退 */
+    if (!_hideYJ) _bnCells(it.ssrcs, '样机', it.sb, 'p_sb', 'sb', it.shp, _yjSrcOk);   /* 2026-11-21：跟样机清理价同进退 */
     /* 清理数量（2026-10 三次改版）：= 用友实时库存各仓数量加总。
        2026-10-09 晚（用户：库存对不对是重中之重）：实时已拉过就以用友为准——
        报表里查不到这台 = 没有现存 = 0（不再拿金山表的计划清理数量冒充库存，
@@ -4132,7 +4210,7 @@ function renderItem(it){
   var _scAttr = it.code ? ' data-sc="' + esc(it.code) + '" data-mo="' + esc(it.mo || '') + '"' : '';
   if (live && ((live.whs && live.whs.length) || (live.wt && Object.keys(live.wt).length))){
     var LIVE_CLS = { '正品仓': 'ok', '样机仓': 'sky', '次品仓': 'bad',
-                     '机壳仓': 'mute', '特价仓': 'warn', '待送仓': 'warn' };
+                     '机壳仓': 'mute', '特价仓': 'warn', '待送仓': 'warn', '待发仓': 'warn' };
     var whs = live.whs || [];
     /* 2026-12-08 用户令：滞销/样机卡库存只出隆阳组织的仓；皓群组织的仓单独立牌
        标「皓群」（皓群还是皓群的），隆顺/二十五号等其他组织不出卡（溯源里可查全量） */
@@ -4232,7 +4310,7 @@ function renderItem(it){
   if (live && live.wt && Object.keys(live.wt).length && !extStockFree(it)){
     var SORD = ['正品仓', '样机仓', '次品仓'];
     var LIVE_CLS2 = { '正品仓': 'ok', '样机仓': 'sky', '次品仓': 'bad',
-                      '机壳仓': 'mute', '特价仓': 'warn', '待送仓': 'warn' };
+                      '机壳仓': 'mute', '特价仓': 'warn', '待送仓': 'warn', '待发仓': 'warn' };
     var skeys = Object.keys(live.wt).sort(function(x, y){
       var ix = SORD.indexOf(x), iy = SORD.indexOf(y);
       return (ix < 0 ? 9 : ix) - (iy < 0 ? 9 : iy);
@@ -4560,11 +4638,31 @@ function ptypeOf(it){
        实时库存没拉到 / 豁免名单 → 不藏，照表归型） */
   var _lv = stockOf(it.mo, nameOf(it), it.code);
   if (_lv && _lv.wt && !extStockFree(it)){
-    /* 2026-11-25 用户令：特价仓也是样机仓（跟卡片 3598 同款口径，两处必须同步改） */
-    var _hasZP = +_lv.wt['正品仓'] > 0,
-        _hasYJ = (+_lv.wt['样机仓'] > 0 || +_lv.wt['特价仓'] > 0);
-    if (!_hasZP){ pt = false; lz = false; }
-    if (!_hasYJ) sj = false;
+    /* 2026-11-25 用户令：特价仓也是样机仓；2026-12-14 用户令：待发仓/待送仓也是样机的库存
+       （跟卡片 renderItem 同款 YJ_TYPES 口径，两处必须同步改）
+       2026-12-14 用户令：皓群组织的货不是我的货（跟卡片同口径）——
+       价格含税跟我的量；滞销/样机清理价按货源分流（皓群货源跟皓群组织量，其它跟我的量） */
+    var _pz = hqLeftOf(_lv, '正品仓'),
+        _pyg = hqLeftOf(_lv, YJ_TYPES),
+        _pwt = wtSumOf(_lv, YJ_TYPES);
+    var _mz = Math.max(0, +_lv.wt['正品仓'] - (_pz == null ? 0 : _pz)),
+        _my = Math.max(0, _pwt - (_pyg == null ? 0 : _pyg));
+    if (pt){
+      /* 价格含税跟货源分流（跟卡片同口径）：皓群货源跟皓群组织量，其它跟我的量 */
+      if (String(it.sfrom || '').indexOf('皓群') >= 0){
+        if (!(_pz != null ? _pz > 0 : _hqRowHasStock(_lv))) pt = false;
+      } else if (!(_mz > 0)) pt = false;
+    }
+    if (lz){
+      if (String(it.lhp || '').indexOf('皓群') >= 0){
+        if (!(_pz != null ? _pz > 0 : _hqRowHasStock(_lv))) lz = false;
+      } else if (!(_mz > 0)) lz = false;
+    }
+    if (sj){
+      if (String(it.shp || '').indexOf('皓群') >= 0){
+        if (!(_pyg != null ? _pyg > 0 : _hqRowHasStock(_lv))) sj = false;
+      } else if (!(_my > 0)) sj = false;
+    }
   }
   if (pt && !lz && !sj) return 'tax';
   if (pt &&  lz &&  sj) return 'tax_l_s';
@@ -4618,7 +4716,9 @@ function passView(it){
   if (SUBVIEW && SUBVIEW.fns){
     var _nm = SUBVIEW.info[it.c];
     var _nk = (_nm && _nm.k) ? _nm.k : (it.k === 's' ? 's' : 'l');
-    if (pubLeftOf(it.mo || it.c, _nk, nameOf(it), it.code) > 0) return false;
+    /* 2026-12-14：发布挂皓群货源口径的，皓群组织的量算数（跟告警横幅同款判定） */
+    var _csHq = !!(_nm && _nm.cs && String(_nm.cs.l || '').indexOf('皓群') >= 0);
+    if (pubLeftOf(it.mo || it.c, _nk, nameOf(it), it.code, _csHq) > 0) return false;
   }
   /* 「亏钱」筛选（顶栏开关）：按卡片当前口径算定价 < 成本；选的口径表里没了也算 */
   if (SUBVIEW && SUBVIEW.floss && !lossSetView()[it.c]) return false;
@@ -4764,8 +4864,9 @@ function isBlankCard(it){
     return true;
   }
   /* 用友实时库存（唯一准绳）：按仓拆可售量——
-     样机仓 → 只配样机价卖；次品仓 → 不可售；其余仓（正品仓/特价·待送/机壳·虚拟…）
-     都按新机口径（同 pubLeftOf 非样机非次品约定）。没有 wt 明细时全仓可用量按新机。 */
+     样机族（样机/待发/待送）→ 只配样机价卖；次品仓 → 不可售；
+     特价/机壳仓 → 12-03 口径只配清理价（光凭含税参考价不上浏览）；其余仓（正品仓…）按新机口径。
+     没有 wt 明细时全仓可用量按新机。 */
   var live = stockOf(it.mo, nameOf(it), it.code);
   var zQty = 0, sQty = 0, tQty = 0;
   if (live){
@@ -4773,7 +4874,7 @@ function isBlankCard(it){
       for (var _wk in live.wt){
         var _wv = Math.round(isNum(live.wt[_wk]) ? live.wt[_wk] : 0);
         if (_wv <= 0) continue;
-        if (_wk === '样机仓') sQty += _wv;
+        if (_wk === '样机仓' || _wk === '待发仓' || _wk === '待送仓') sQty += _wv;   /* 2026-12-14：待发/待送也是样机库存，只配样机价卖 */
         else if (_wk === '次品仓') continue;
         else if (_wk === '特价仓' || _wk === '机壳仓') tQty += _wv;
         else zQty += _wv;
@@ -8804,7 +8905,9 @@ function pubStockWarn(){
       if (_pick && String(_pick.l).indexOf('HM夏') >= 0) return;
     }
     var kind = m.k || (it && it.k === 's' ? 's' : 'l');
-    var left = pubLeftOf((it && it.mo) || c, kind, it ? nameOf(it) : '', it ? it.code : '');   // 用型号查库存，别用记录键（变体码查不到）
+    /* 2026-12-14：发布挂皓群货源口径的，皓群组织的量算数（跟 HM夏 豁免同思路） */
+    var _csHq = !!(_pick && String(_pick.l || '').indexOf('皓群') >= 0);
+    var left = pubLeftOf((it && it.mo) || c, kind, it ? nameOf(it) : '', it ? it.code : '', _csHq);   // 用型号查库存，别用记录键（变体码查不到）
     if (left <= 0){
       var _lbl = (kind === 's' ? (it && isLsCard(it) ? '滞销' : '样机') : '正品');
       lost.push({ c: c, s: c + '（' + _lbl + '）', nt: !it });
