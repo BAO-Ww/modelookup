@@ -16,6 +16,32 @@ from normalize import core_of, norm_model
 from payload import get_payload
 from paths import wp
 
+# ---------- 字段回退（2026-12-14 用友现存量方案重发布，与 CI 端 yy_cloud_pull.py 同款）----------
+# availableqty/productsku_cCode/productsku_skuName 三列被用友重发布下架：
+# 可用量移到 userDefine_001（逐行值一致实锤），编码/SKU名退产品级 product_cCode/product_cName。
+# 回退链：原列在就用原列（方案改回去零变化），缺了才走回退列。
+def f_code(r0):
+    v = r0.get("productsku_cCode")
+    if v in (None, ""):
+        v = r0.get("product_cCode")
+    return v
+
+
+def f_skuname(r0):
+    v = r0.get(YY_K_SKUNAME)
+    if v in (None, ""):
+        v = r0.get("product_cName")
+    return v
+
+
+def f_avail(r0):
+    v = r0.get(YY_K_AVAIL)
+    if v in (None, ""):
+        v = r0.get("userDefine_001")
+    if v in (None, ""):
+        v = r0.get(YY_K_QTY)             # 末级兜底：现存量，绝不归零
+    return v
+
 # 仓库黑名单：
 #   · 「东莞事业部统仓统配（东莞）ZP仓」不要、也不算进库存（2026-11-05 用户令）；
 #   · 「内部福利仓」不要、也不算进库存（2026-11-16 用户令「内部福利仓的全部也不要
@@ -204,11 +230,11 @@ def yy_finish(recs, log):
     # 原始行样本落盘（2026-10-10 排查字段用）：前 3 行 + 含「13TE7」的行，供核对接口字段真值
     try:
         samp = recs[:3] + [r for r in recs if "13TE7" in json.dumps(r, ensure_ascii=False).upper()][:3]
-        n_empty_sku = sum(1 for r in recs if not str(r.get(YY_K_SKUNAME) or "").strip())
+        n_empty_sku = sum(1 for r in recs if not str(f_skuname(r) or "").strip())
         n_splice = 0
         for r in recs:
             _mo = norm_model(r.get(YY_K_MODEL))
-            _sku = norm_model(r.get(YY_K_SKUNAME))
+            _sku = norm_model(f_skuname(r))
             if _sku and _mo and _mo in _sku and _sku.index(_mo) + len(_mo) < len(_sku):
                 n_splice += 1
         with io.open(wp("yy_last_rows.json"), "w", encoding="utf-8") as f:
@@ -247,7 +273,7 @@ def yy_finish(recs, log):
         mo = norm_model(r0.get(YY_K_MODEL))
         if not mo:
             continue
-        sku = norm_model(r0.get(YY_K_SKUNAME))
+        sku = norm_model(f_skuname(r0))
         full = mo
         if sku and mo in sku:
             tail = sku[sku.index(mo) + len(mo):]
@@ -272,7 +298,7 @@ def yy_finish(recs, log):
         except (TypeError, ValueError):
             pass
         try:
-            av = float(r0.get(YY_K_AVAIL) or 0)
+            av = float(f_avail(r0) or 0)
         except (TypeError, ValueError):
             av = 0.0
         a["a"] += av
@@ -287,7 +313,7 @@ def yy_finish(recs, log):
         k2 = (wname, wt, org)
         a["whs"][k2] = round(a["whs"].get(k2, 0.0) + av, 2)
         # 编码维度并行聚一份（同一行既进型号桶也进编码桶；productsku_cCode=YS物料编码同源）
-        code = norm_model(r0.get("productsku_cCode"))
+        code = norm_model(f_code(r0))
         if code and not code.startswith("#"):          # 排除 #N/A 脏值
             ac = agg_code.setdefault(code, {"q": 0.0, "a": 0.0, "wt": {}, "whs": {}})
             try:
@@ -298,8 +324,8 @@ def yy_finish(recs, log):
             ac["wt"][wt] = round(ac["wt"].get(wt, 0.0) + av, 2)
             ac["whs"][k2] = round(ac["whs"].get(k2, 0.0) + av, 2)
         # 型号→编码/物料名称对码（同 key 多行取第一个非空干净值）
-        _cc = str(r0.get("productsku_cCode") or "").strip()
-        _sn = str(r0.get(YY_K_SKUNAME) or "").strip()
+        _cc = str(f_code(r0) or "").strip()
+        _sn = str(f_skuname(r0) or "").strip()
         if _cc or _sn:
             m2 = mo2meta.setdefault(key, {})
             if _cc and not _cc.startswith("#") and not m2.get("code"):
@@ -325,6 +351,12 @@ def yy_finish(recs, log):
         if _m in agg:
             hit += 1
 
+    # 零库存护栏（2026-12-14 全站归零事故，与 CI 端 yy_cloud_pull.py 同款）：
+    # 字段结构性失配时聚合必是「0 编码」——拒绝落盘/上云，保持上一份好快照。
+    if agg and not agg_code:
+        log("❌ 结构性失配：聚合 0 个编码（编码列连回退也取不到），拒绝更新，保持旧库存快照！")
+        state.set_state("error", "用友字段失配（聚合 0 编码），库存保持旧快照未更新")
+        return
     ts = time.strftime("%Y-%m-%d %H:%M")   # 2026-10-14 带年份（体检 P1-A1：旧 %m-%d 跨年字典序比较必炸）
     with state.STOCK_LOCK:
         state.STOCK = {"ts": ts, "rows": len(recs), "stock": agg, "sbc": agg_code,

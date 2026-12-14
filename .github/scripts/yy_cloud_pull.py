@@ -48,6 +48,37 @@ K_ORG = "org_name"                     # 组织（2026-11-21：皓群货盘库�
 PAGE_SIZE = 1000
 PAGE_MAX = 15
 
+# ---------- 字段回退（2026-12-14 用友现存量方案重发布实锤）----------
+# 16:10→17:10 两轮之间用友把现存量报表方案重新发布：availableqty / productsku_cCode /
+# productsku_skuName 三列从返回行里消失（新旧原始行逐字段对比实锤），返回列集退化成
+# 产品级，聚合出「0 编码 · 0 数量」→ 全站库存归零覆盖云端。
+# 新结构证据（16:10 旧轮 vs 18:12 新轮三台逐行对比）：
+#   · availableqty 消失，新列 userDefine_001 出现且值逐行等于旧 availableqty；
+#   · productsku_cCode / productsku_skuName 消失，product_cCode / product_cName 还在
+#     （旧轮里 productsku_cCode 与 product_cCode 同值）。
+# 回退链：原列在（方案改回去）就用原列；缺了才走回退列。
+def f_code(r0):
+    v = r0.get(K_CODE)
+    if v in (None, ""):
+        v = r0.get("product_cCode")
+    return v
+
+
+def f_skuname(r0):
+    v = r0.get(K_SKUNAME)
+    if v in (None, ""):
+        v = r0.get("product_cName")
+    return v
+
+
+def f_avail(r0):
+    v = r0.get(K_AVAIL)
+    if v in (None, ""):
+        v = r0.get("userDefine_001")     # 重发布后的可用量列（值与旧 availableqty 逐行一致）
+    if v in (None, ""):
+        v = r0.get(K_QTY)                # 末级兜底：现存量——宁可照现存量显示也绝不归零
+    return v
+
 # 仓库黑名单：「东莞事业部统仓统配（东莞）ZP仓」（2026-11-05）、
 # 「内部福利仓」（2026-11-16）不要、不算进库存——全部型号都是。
 # 子串匹配，故意不用「ZP仓」（不能误伤分销统仓统配ZP仓）。
@@ -417,7 +448,7 @@ def aggregate(recs, t_mo=None):
         mo = norm_model(r0.get(K_MODEL))
         if not mo:
             continue
-        sku = norm_model(r0.get(K_SKUNAME))
+        sku = norm_model(f_skuname(r0))
         full = mo
         if sku and mo in sku:
             tail = sku[sku.index(mo) + len(mo):]
@@ -439,7 +470,7 @@ def aggregate(recs, t_mo=None):
         except (TypeError, ValueError):
             pass
         try:
-            av = float(r0.get(K_AVAIL) or 0)
+            av = float(f_avail(r0) or 0)
         except (TypeError, ValueError):
             av = 0.0
         a["a"] += av
@@ -454,7 +485,7 @@ def aggregate(recs, t_mo=None):
         k2 = (wname, wt, org)
         a["whs"][k2] = round(a["whs"].get(k2, 0.0) + av, 2)
         # 编码维度并行聚一份（同一行既进型号桶也进编码桶）
-        code = norm_model(r0.get(K_CODE))
+        code = norm_model(f_code(r0))
         if code and not code.startswith("#"):          # 排除 #N/A 脏值
             ac = agg_code.setdefault(code, {"q": 0.0, "a": 0.0, "wt": {}, "whs": {}})
             try:
@@ -466,8 +497,8 @@ def aggregate(recs, t_mo=None):
             ac["whs"][k2] = round(ac["whs"].get(k2, 0.0) + av, 2)
         # 型号→编码/物料名称对码（2026-11-06 用户令「物料编码没读取到，读取到再加上去」：
         # 金山清理明细 YS物料编码 可能是 #N/A，用友行里有真编码 —— 与 app/yy_agg.py 同款）
-        _cc = str(r0.get(K_CODE) or "").strip()
-        _sn = str(r0.get(K_SKUNAME) or "").strip()
+        _cc = str(f_code(r0) or "").strip()
+        _sn = str(f_skuname(r0) or "").strip()
         if _cc or _sn:
             m2 = mo2meta.setdefault(key, {})
             if _cc and not _cc.startswith("#") and not m2.get("code"):
@@ -589,7 +620,7 @@ def main():
     # 排查日志（2026-10-10）：把含「13TE7」的原始行打出来，核对接口字段真值
     try:
         for r in recs:
-            if "13TE7" in str(r.get(K_MODEL, "")).upper() or "13TE7" in str(r.get(K_SKUNAME, "")).upper():
+            if "13TE7" in str(r.get(K_MODEL, "")).upper() or "13TE7" in str(f_skuname(r) or "").upper():
                 log("样本行：" + json.dumps(r, ensure_ascii=False)[:1500])
     except Exception as _e:
         log("样本日志失败：" + str(_e))
@@ -597,9 +628,19 @@ def main():
     agg, agg_code, mo2meta = aggregate(recs, t_mo)
     log("聚合：%d 个型号 · %d 个编码 · %d 条对码" % (len(agg), len(agg_code), len(mo2meta)))
     # 编码直连率：卡片编码能在库存编码桶里直接找到的（前端编码优先路径的实际命中率）
+    hitc = None
     if card_codes:
         hitc = sum(1 for c in card_codes if c in agg_code)
         log("编码直连：%d / %d 个卡片编码命中（%.0f%%）" % (hitc, len(card_codes), 100.0 * hitc / len(card_codes)))
+    # 零库存护栏（2026-12-14 全站归零事故）：字段结构性失配时聚合必是「0 编码 · 直连 0%」，
+    # 这种状态绝不能上传——会把云端旧快照整包抹成 0，全站卡片瞬间变没货（本次事故实锤）。
+    # 与「真卖光」可区分：真卖光编码桶照样有行（a=0 但键在），结构性失配是整个桶消失。
+    if agg and not agg_code:
+        log("❌ 结构性失配：聚合 0 个编码（编码列连回退也取不到），拒绝上传，云端保持旧快照！")
+        sys.exit(7)
+    if hitc == 0:
+        log("❌ 结构性失配：编码直连 0/%d 全部对不上，拒绝上传，云端保持旧快照！" % len(card_codes))
+        sys.exit(7)
     j, err = cloud_req("/stockcloud", "POST",
                        {"ts": ts, "rows": len(recs), "stock": agg, "sbc": agg_code,
                         "mo2meta": mo2meta or None}, timeout=300)
