@@ -8914,8 +8914,9 @@ function pubStockWarn(){
     /* 2026-10-11 用户：发布口径选的是 HM夏 货源（多货源卡里选「价格含税（HM夏）」）→
        成本走 HM夏 不吃用友库存，用友里那条物料编码没货不算数，不报没库存 */
     var _opts = it ? costOptions(it) : [];
+    var _pick = null;
     if (_opts.length){
-      var _pick = _opts[0];
+      _pick = _opts[0];
       var _cs = m.cs || null;   /* 口径只认云端发布记录（2026-10-13 定稿） */
       if (_cs && _opts.length > 1){
         for (var _oi = 0; _oi < _opts.length; _oi++){
@@ -8924,14 +8925,28 @@ function pubStockWarn(){
       }
       if (_pick && String(_pick.l).indexOf('HM夏') >= 0) return;
     }
-    var kind = m.k || (it && it.k === 's' ? 's' : 'l');
     /* 2026-12-14：发布挂皓群货源口径的，皓群组织的量算数（跟 HM夏 豁免同思路） */
     var _csHq = !!(_pick && String(_pick.l || '').indexOf('皓群') >= 0);
-    var left = pubLeftOf((it && it.mo) || c, kind, it ? nameOf(it) : '', it ? it.code : '', _csHq);   // 用型号查库存，别用记录键（变体码查不到）
-    if (left <= 0){
-      var _lbl = (kind === 's' ? (it && isLsCard(it) ? '滞销' : '样机') : '正品');
-      lost.push({ c: c, s: c + '（' + _lbl + '）', nt: !it });
-    }
+    var _mo = (it && it.mo) || c, _nm = it ? nameOf(it) : '', _cd = it ? it.code : '';
+    /* 2026-12-14 用户令「报警不是报对应的号的吗」（CWC10 两号定价实锤）：一台型号挂几个号
+       就逐条评估——每条发布记录用自己的口径 k（东菀盟发样机、料料发正品各算各的池子，
+       不再只看型号级那一个），没货的告警文案带上号名，一眼定位该下架哪个链接。
+       一号双口径（号名|口径键）各自独立成条。cs（成本口径选格）仍跟型号走（10-13 落点不动）。 */
+    var recs = (SUBVIEW && SUBVIEW.info && SUBVIEW.info[c])
+      ? subRecXys(SUBVIEW.info[c])
+      : (typeof markXys === 'function' ? markXys(c) : []);
+    if (!recs.length) recs = [{ xy: '默认', key: '默认', k: m.k || 'l' }];
+    var _seen = {};
+    recs.forEach(function(r){
+      if (!r || _seen[r.key || r.xy]) return;
+      _seen[r.key || r.xy] = 1;
+      var kind = (r.k === 's') ? 's' : 'l';
+      var left = pubLeftOf(_mo, kind, _nm, _cd, _csHq);   // 用型号查库存，别用记录键（变体码查不到）
+      if (left <= 0){
+        var _lbl = (kind === 's' ? '样机' : '正品');       // 跟角标 kindLabel 同源（旧文案误标「滞销」已纠）
+        lost.push({ c: c, s: c + '（' + String(r.xy || '默认') + '·' + _lbl + '）', nt: !it });
+      }
+    });
   });
   if (!lost.length){ box.hidden = true; box.innerHTML = ''; PUBWARN_LOST = []; return; }
   PUBWARN_LOST = lost;
