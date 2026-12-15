@@ -9132,7 +9132,8 @@ function recNet(it, cs, bn, nat, rk, p, feeRate){
   if (cost == null && opts.length){ cost = opts[0].v; cl = opts[0].l; }
   var bon = bn ? (rk === 's' ? (+bn.sb || 0) : (+bn.lb || 0)) : 0;
   var _frk = rk === 's' ? 's' : (cs && kindOfBasis(cs.l) === 'l' ? 'l' : null);
-  var fr = (it && canNationwide(it, _frk) && nat !== 0) ? 100 : 0;
+  /* 2026-12-15：运费跟 earnFreight 同款——定死发全国按定的运费扣（natforceFeeOf，如全国·150运费扣150），其余 100；之前硬扣 100 会跟卡片顶栏挣对不上 */
+  var fr = (it && canNationwide(it, _frk) && nat !== 0) ? (typeof natforceFeeOf === 'function' ? natforceFeeOf(it) : 100) : 0;
   var net = (cost != null && isNum(p)) ? p * (1 - _fee) - fr - cost + bon : null;
   return { cost: cost, cl: cl, bon: bon, fr: fr, net: net, fee: _fee, miss: (cost == null && !!cs) };
 }
@@ -9511,7 +9512,7 @@ function openCmpDraw(c){
   var it = exItemOf(c) || {};
   var mk = MARKED[c] || null;
   var rows = [], seen = {};
-  function addRows(xys, who){
+  function addRows(xys, who, src){
     if (!xys) return;
     for (var k in xys){
       var e = xys[k] || {};
@@ -9519,17 +9520,18 @@ function openCmpDraw(c){
       if (seen[key]) continue;
       seen[key] = 1;
       rows.push({ xy: String(k).split('|')[0], kind: (e.k === 's' ? '样机' : '正品'),
-                  p: isNum(e.p) ? +e.p : null, t: e.t, xid: e.xid || '', who: who });
+                  rk: (e.k === 's' ? 's' : 'l'), p: isNum(e.p) ? +e.p : null, t: e.t, xid: e.xid || '', who: who,
+                  rkey: String(k), cs: src ? (src.cs || null) : null, bn: src ? (src.bn || null) : null, nat: src ? src.nat : null });
     }
   }
-  if (mk && mk.xys) addRows(mk.xys, (AUTH && AUTH.u) || '我');
+  if (mk && mk.xys) addRows(mk.xys, (AUTH && AUTH.u) || '我', mk);
   var _all = (window._SUBPUB && window._SUBPUB.all) || {};
   Object.keys(_all).forEach(function(u){
     var _m = (_all[u] || {})[c];
-    if (_m && _m.xys) addRows(_m.xys, u);
+    if (_m && _m.xys) addRows(_m.xys, u, _m);
   });
   var _sp = (window._SELF_PUB && window._SELF_PUB.all && window._SELF_PUB.all['0']) || {};
-  if (_sp[c] && _sp[c].xys) addRows(_sp[c].xys, (AUTH && AUTH.u) || '我');
+  if (_sp[c] && _sp[c].xys) addRows(_sp[c].xys, (AUTH && AUTH.u) || '我', _sp[c]);
   if (!rows.length && isNum(PRICES[c])) rows.push({ xy: '默认', kind: '-', p: PRICES[c], t: null });
   var opts = costOptions(it);
   var cost = opts.length ? opts[0].v : null;
@@ -9540,15 +9542,19 @@ function openCmpDraw(c){
   } else {
     var ps = rows.map(function(r){ return r.p; }).filter(isNum);
     var lo = ps.length ? Math.min.apply(null, ps) : null, hi = ps.length ? Math.max.apply(null, ps) : null;
-    html += '<table><tr><th>闲鱼号</th><th>账号</th><th>口径</th><th>定价</th><th>比成本</th><th>差最高</th></tr>';
+    html += '<table><tr><th>闲鱼号</th><th>账号</th><th>口径</th><th>定价</th><th>比成本</th><th>到手挣</th><th>差最高</th></tr>';
     rows.sort(function(a, b){ return (a.p || 0) - (b.p || 0); });
     rows.forEach(function(r){
       var g = (isNum(r.p) && isNum(cost)) ? r.p - cost : null;
+      /* 2026-12-15：加「到手挣」列——recNet 与卡片顶栏/亏钱黄条一个算法（扣号费率平台费、发外地运费、加出库奖励，成本按每条自己口径找） */
+      var nr = recNet(it, r.cs, r.bn, r.nat, r.rk, r.p, feeOf(acctOfKey(r.rkey)));
       html += '<tr><td>' + esc(r.xy || '默认') + '</td><td style="color:#667085;font-size:12px">' + esc(r.who || '—') + '</td><td>' + esc(r.kind) + '</td><td><b>' + exMoney(r.p) + '</b></td>'
-        + '<td class="' + (g > 0 ? 'ok' : g < 0 ? 'bad' : '') + '">' + (g == null ? '—' : (g > 0 ? '挣 ' : '亏 ') + money(Math.abs(g))) + '</td>'
+        + '<td class="' + (g > 0 ? 'ok' : g < 0 ? 'bad' : '') + '">' + (g == null ? '—' : (g > 0 ? '高 ' : g < 0 ? '低 ' : '平') + (g === 0 ? '' : money(Math.abs(g)))) + '</td>'
+        + '<td class="' + (nr.net != null ? (nr.net > 0 ? 'ok' : nr.net < 0 ? 'bad' : '') : '') + '"><b>' + (nr.net == null ? '—' : (nr.net > 0 ? '挣 ' : nr.net < 0 ? '亏 ' : '平 ') + money(Math.abs(nr.net))) + '</b></td>'
         + '<td>' + (isNum(hi) && isNum(r.p) && hi > r.p ? '低 ' + money(hi - r.p) : '—') + '</td></tr>';
     });
     html += '</table>';
+    html += '<div style="margin-top:8px;font-size:12px;color:#98a2b3">到手挣 = 定价 − 平台费（按号费率）− 运费（发外地才扣，定死全国按定的运费）＋ 出库奖励 − 成本（每条按自己口径找），跟卡片顶栏「挣」一个算法。</div>';
     if (isNum(lo) && isNum(hi) && hi > lo){
       html += '<div style="margin-top:10px;font-size:12.5px;color:#c2760a">同型号最高 ' + exMoney(hi) + ' / 最低 ' + exMoney(lo)
         + '，差 ' + money(hi - lo) + ' 元' + ((hi - lo) / lo > 0.15 ? '（超过 15%，买家比价时会看出来）' : '') + '。</div>';
