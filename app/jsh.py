@@ -37,6 +37,20 @@ class JshAuthError(Exception):
     """会话失效/未绑定（调用方提示重新登录聚水潭）。"""
 
 
+def _enc_url(u):
+    """URL 里混进中文文件名（obs-cpzx 素材库「750切片1.jpg」这类）时 urllib 直接
+    UnicodeEncodeError，整批图全下不了——2026-12-17 CWY18-S566GHU1 实锤：聚水潭
+    5 主图 + 12 介绍切片一张没进候选/没进 OCR。路径百分号编码后可正常下载；
+    safe 里含 %，已编码的 %XX 原样保留不二次编码。"""
+    u = str(u or "")
+    if not u.startswith("http"):
+        return u
+    try:
+        return urllib.parse.quote(u, safe=":/?&=%#[]@!$'()*+,;~")
+    except Exception:
+        return u
+
+
 # ------------------------------------------------------------------ cookie 存取
 
 def _ck_path():
@@ -672,7 +686,7 @@ def detail_texts(model, img_urls, log=None):
         seen = set()
         idx = 0
         for u in (img_urls or []):
-            u = str(u or "")
+            u = _enc_url(u)          # 2026-12-17：中文文件名 URL 兜底编码（幂等）
             if not u.startswith("http"):
                 continue
             try:
@@ -822,10 +836,10 @@ def gather(model, log):
     # 尺寸和参数那张官方介绍图。提取 <img src> 全部进候选，尺寸图不再只能自动画。
     img_urls = []
     for p in (det.get("pictureDtoList") or []):
-        u = str((p or {}).get("pictureUrl") or "")
+        u = _enc_url((p or {}).get("pictureUrl"))
         if u.startswith("http"):
             img_urls.append((u, "聚水潭"))
-    mp = str(row.get("majorPicture") or "")
+    mp = _enc_url(row.get("majorPicture"))
     if mp.startswith("http") and not any(u == mp for u, _t in img_urls):
         img_urls.append((mp, "聚水潭"))
     _desc_n = 0
@@ -835,7 +849,7 @@ def gather(model, log):
         for _hk in ("describePc", "describeH5"):
             for _mu in re.findall(r'<img[^>]+src=["\']([^"\']+)["\']',
                                   str(_dv.get(_hk) or "")):
-                _mu = _mu.strip()
+                _mu = _enc_url(_mu.strip())
                 if _mu.startswith("http") and not any(u == _mu for u, _t in img_urls):
                     img_urls.append((_mu, "聚水潭"))
                     _desc_n += 1
