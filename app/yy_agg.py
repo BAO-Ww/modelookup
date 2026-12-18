@@ -51,7 +51,7 @@ def f_avail(r0):
 #   ⚠ 手抄镜像：.github/scripts/yy_cloud_pull.py 的 aggregate 必须同步同款，
 #   两边口径劈叉 = 管理号本机拉的与 CI 云拉的库存对不上。
 # 仓库计入口径（2026-11-20 用户令，来源《仓库26.11.19.xlsx》）：
-# 用友 248 个仓库里 152 个在「仓库库存计入」列标注「不计」——机壳/样机/礼品/次品/
+# 用友 248 个仓库里 153 个在「仓库库存计入」列标注「不计」（2026-12-18 按《仓库26.11.19.xlsx》D 列复核）——机壳/样机/礼品/次品/
 # 虚拟/固定资产/外采过渡等仓的货一律不算有库存。精确名单匹配（WH_EXCLUDE_NAMES），
 # 不用子串——避免误伤「分销统仓统配ZP仓」这类仍在计口径的仓；原有两条子串规则保留兜底。
 # ⚠ 手抄镜像：app/yy_agg.py 与 .github/scripts/yy_cloud_pull.py 的 WH_EXCLUDE_NAMES
@@ -212,7 +212,8 @@ WH_EXCLUDE_NAMES = frozenset((
     "长安镇美汇家具苏宁(下沉门店）",
     "华润万家大鹏JK仓",
     "海尔哪买哪送仓",
-    "唯品分销ZP仓",))
+    "唯品分销ZP仓",
+    "海尔坪山JK仓",))
 
 def wh_excluded(wname):
     s = str(wname or "").strip()
