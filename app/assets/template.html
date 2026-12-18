@@ -3855,6 +3855,36 @@ function canSendNationwide(it){
 /* 可卖状态（2026-10-31 用户令）：卡右上角角标，一眼看出能不能卖。
    ok=有货有价 / no-price=有货没价 / no-stock=有价没货 / none=三无
    库存口径跟卡片「清理数量」一致（用友实时优先，豁免名单按表里计划量，美的/容声表不走用友） */
+/* 多货源卡的价格判定（2026-12-18 CWC10-B57BHU1 实锤）：价可能挂在 srcs（各货源含税
+   ¥5829/¥5999）/ lsrcs / ssrcs（各货源清理明细）数组里，标量 pt/lpz/spz 全空——
+   只看标量会把双货源有价卡误判「有货无价」、浏览隐藏、价格类型归不了型。
+   三种价各一个判定，「送」= 白送算有价（2026-10-10 口径沿用） */
+function _priceOk(v){
+  return (isNum(v) && v > 0) || v === '送';
+}
+function hasTaxPriceOf(it){
+  if (_priceOk(it.pt)) return true;
+  if (Array.isArray(it.srcs)){
+    for (var i = 0; i < it.srcs.length; i++){ if (it.srcs[i] && _priceOk(it.srcs[i].pt)) return true; }
+  }
+  return false;
+}
+function hasLqPriceOf(it){
+  if (_priceOk(it.lpz)) return true;
+  if (Array.isArray(it.lsrcs)){
+    for (var i = 0; i < it.lsrcs.length; i++){ if (it.lsrcs[i] && _priceOk(it.lsrcs[i].p)) return true; }
+  }
+  return false;
+}
+function hasSjPriceOf(it){
+  if (_priceOk(it.spz)) return true;
+  if (Array.isArray(it.ssrcs)){
+    for (var i = 0; i < it.ssrcs.length; i++){ if (it.ssrcs[i] && _priceOk(it.ssrcs[i].p)) return true; }
+  }
+  return false;
+}
+function hasAnyPriceOf(it){ return hasTaxPriceOf(it) || hasLqPriceOf(it) || hasSjPriceOf(it); }
+
 function sellStatusOf(it, live){
   var hp;
   if (it._md){
@@ -3879,8 +3909,9 @@ function sellStatusOf(it, live){
   } else {
     q = isNum(it.lq) ? +it.lq : (isNum(it.sq) ? +it.sq : 0);
   }
-  hp = (isNum(it.pt) && it.pt > 0) || (isNum(it.lpz) && it.lpz > 0) || it.lpz === '送'
-    || (isNum(it.spz) && it.spz > 0) || it.spz === '送';
+  /* 2026-12-18：改吃 hasAnyPriceOf——多货源卡（srcs/lsrcs/ssrcs）的价也要算
+     （CWC10-B57BHU1 实锤：双货源卡标量价全空被误判「有货无价」） */
+  hp = hasAnyPriceOf(it);
   if (q > 0 && hp) return 'ok';
   if (q > 0) return 'no-price';
   if (hp) return 'no-stock';
@@ -4347,7 +4378,11 @@ function renderItem(it){
      2026-10-24 三无规则只在浏览列表里藏）打一枚灰牌标明——搜索结果里见到它就知道是
      正常的隐藏卡，不是搜索漏了；浏览列表本来就不出这种卡，所以这牌只在搜索时见到 */
   if (!extStockFree(it) && !it._md && isBlankCard(it)){
-    sumHTML += '<span class="pill mute" title="这台没库存或没价，浏览列表（点品类/筛选）不显示；搜索随时能搜到">浏览隐藏</span>';
+    var _bx = String(it.st || it.t2 || '').indexOf('包销') >= 0;
+    sumHTML += '<span class="pill mute" title="' + (_bx
+      ? '产品状态是包销，浏览列表（点品类/筛选）不显示；搜索随时能搜到'
+      : '这台没库存或没价，浏览列表（点品类/筛选）不显示；搜索随时能搜到')
+      + '">' + (_bx ? '包销 · 浏览隐藏' : '浏览隐藏') + '</span>';
   }
 
   /* ---------- 电机（2026-11-10 用户令「搜索就能看到是直驱还是变频」）----------
@@ -4650,9 +4685,10 @@ function pricePass(it){
    六型之外（三无、滞销+样机但没含税等）不属于任何型——选了类型筛选时自然被排除。 */
 function ptypeOf(it){
   /* 「送」= 表里样机/滞销清理价写「送」（白送），算有价（2026-10-10 用户反馈数量不对的根因之一） */
-  var pt = isNum(it.pt) && it.pt > 0,
-      lz = (isNum(it.lpz) && it.lpz > 0) || it.lpz === '送',
-      sj = (isNum(it.spz) && it.spz > 0) || it.spz === '送';
+  /* 2026-12-18：三个价判定改吃多货源数组版（CWC10-B57BHU1 实锤——多货源卡原来归不了型） */
+  var pt = hasTaxPriceOf(it),
+      lz = hasLqPriceOf(it),
+      sj = hasSjPriceOf(it);
   /* 2026-11-21 用户令：价格类型跟卡片显示口径同步——被「有货口径」藏掉的族不算数
      （卡片 3511-3514 同款逻辑：正品仓没货→含税+滞销族藏；样机仓没货→样机族藏；
        实时库存没拉到 / 豁免名单 → 不藏，照表归型） */
@@ -4874,9 +4910,13 @@ function isBlankCard(it){
   if (it._md || extStockFree(it)) return false;
   if (MARKED[it.c]) return false;
   if (SUBVIEW && SUBVIEW.set && SUBVIEW.set[it.c]) return false;
-  var pt = isNum(it.pt) && it.pt > 0,
-      lz = (isNum(it.lpz) && it.lpz > 0) || it.lpz === '送',
-      sj = (isNum(it.spz) && it.spz > 0) || it.spz === '送';
+  /* 2026-12-18 用户令「包销的也不要显示但是搜索能搜索到」：产品状态含「包销」（包销/包销型号）
+     的整卡浏览隐藏——跟三无规则同款（浏览藏、搜索照常出，卡上自带包销状态标签） */
+  if (String(it.st || it.t2 || '').indexOf('包销') >= 0) return true;
+  /* 2026-12-18：三个价判定改吃多货源数组版（同 sellStatusOf 的 CWC10 实锤修法） */
+  var pt = hasTaxPriceOf(it),
+      lz = hasLqPriceOf(it),
+      sj = hasSjPriceOf(it);
   /* 实时库存还没拉过：退公布版可用量/现存量，有货或有价就显示（老口径兜底） */
   if (!(STOCKDATA && STOCKDATA.stock && Object.keys(STOCKDATA.stock).length)){
     var _gp = isNum(it.lav) ? it.lav : 0, _sp = isNum(it.sav) ? it.sav : 0;
