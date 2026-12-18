@@ -397,15 +397,23 @@ def login_and_fetch():
             page.wait_for_timeout(500)
 
         # 原始行落日志（2026-10-10 排查「L2 显示 3 台实际 2 台」）：关注型号逐行打全字段
-        WATCHLIST = {"L2"}
+        # 2026-12-18 加 BCD-470WLCFD8FG3U1（用户报「有库存却报没库存」实锤排查：
+        # 聚合三桶（型号/编码/mo2meta）都没有它——加 WATCH 在 wh_excluded 剔除之前
+        # 打原始行，看这台到底在不在报表、在哪个仓/组织）。⚠ 排查完移除。
+        WATCHLIST = {"L2", "BCD-470WLCFD8FG3U1"}
         for r0 in all_rows:
             _mo = norm_model(r0.get(K_MODEL))
             base = _mo
+            _hitw = None
             for w in WATCHLIST:
                 if _mo == w or (_mo.startswith(w) and len(_mo) <= len(w) + 6):
-                    log("WATCH %s 原始行：%s" % (
-                        base, json.dumps(r0, ensure_ascii=False)))
+                    _hitw = w
                     break
+            if not _hitw and str(r0.get(K_CODE) or "").strip() == "A01CST0051":
+                _hitw = "A01CST0051"     # 型号字段对不上时按物料编码兜底抓（这台的编码）
+            if _hitw:
+                log("WATCH %s 原始行：%s" % (
+                    base or _hitw, json.dumps(r0, ensure_ascii=False)))
 
         # 从浏览器侧拿全套 cookie（调试用）
         browser.close()
