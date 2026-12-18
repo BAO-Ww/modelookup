@@ -626,6 +626,30 @@ def main():
     log("== 云端用友库存拉取 %s ==" % ts)
     recs = login_and_fetch()
     log("拉取完成：%d 行" % len(recs))
+    # 报表就绪体检（2026-12-19 BCD-470/536「有货报没库存」实锤）：用友现存量报表后端
+    # 重算/缓存未热时，「型号」自定义列（oid_userDefine_…282）会大面积为空——行数/页数
+    # 照常完整（8418 行 9 页齐，recordCount 不变），聚合时这些行被 continue 跳过，型号数
+    # 骤降（995 vs 1269），残缺快照照样上云 → 已发布号误报缺货、卡片假没货半小时。
+    # 空型号行占比 >10% 判未就绪：等 180s 重拉一轮；两轮都不完整则拒绝上传、
+    # 云端保持旧快照（与 12-14「零库存护栏」同哲学：宁可不更新，不上脏数据）。
+    def _empty_rate(rows):
+        if not rows:
+            return 1.0
+        bad = sum(1 for r0 in rows if not norm_model(r0.get(K_MODEL)))
+        return bad / len(rows)
+
+    _rate = _empty_rate(recs)
+    log("型号列空行率：%.1f%%（%d 行）" % (_rate * 100, len(recs)))
+    if _rate > 0.10:
+        log("⚠ 报表疑似未就绪（空型号行 %.1f%%），180 秒后重拉…" % (_rate * 100))
+        time.sleep(180)
+        recs = login_and_fetch()
+        log("重拉完成：%d 行" % len(recs))
+        _rate = _empty_rate(recs)
+        log("重拉后空行率：%.1f%%（%d 行）" % (_rate * 100, len(recs)))
+        if _rate > 0.10:
+            log("❌ 报表连续两轮未就绪（空型号行 %.1f%%），拒绝上传，云端保持旧快照！" % (_rate * 100))
+            sys.exit(7)
     # 排查日志（2026-10-10）：把含「13TE7」的原始行打出来，核对接口字段真值
     try:
         for r in recs:
