@@ -331,7 +331,10 @@ async function myimgsPut(env, imgs) {               // 整包形态 = 与 D1 现
 const MARKS_TABLES_SQL = [
   "CREATE TABLE IF NOT EXISTS marks (u TEXT NOT NULL, c TEXT NOT NULL, xy TEXT NOT NULL, k TEXT, t INTEGER, p REAL, xid TEXT, PRIMARY KEY (u, c, xy))",
   "CREATE TABLE IF NOT EXISTS markmeta (u TEXT NOT NULL, c TEXT NOT NULL, k TEXT, t INTEGER, cs_l TEXT, cs_v REAL, bn_lb INTEGER, bn_sb INTEGER, nat INTEGER, PRIMARY KEY (u, c))",
-  "CREATE TABLE IF NOT EXISTS prices (u TEXT NOT NULL, c TEXT NOT NULL, p REAL, PRIMARY KEY (u, c))"
+  "CREATE TABLE IF NOT EXISTS prices (u TEXT NOT NULL, c TEXT NOT NULL, p REAL, PRIMARY KEY (u, c))",
+  // 2026-12-19 回收站：发布记录删除前先进这里（兼删除审计），留 60 天可恢复。
+  // 12-09 TB「一键取消发布」误删 242 条的事故之后定的规矩。
+  "CREATE TABLE IF NOT EXISTS marktrash (u TEXT NOT NULL, c TEXT NOT NULL, xy TEXT NOT NULL, k TEXT, t INTEGER, p REAL, xid TEXT, cs_l TEXT, cs_v REAL, bn_lb INTEGER, bn_sb INTEGER, nat INTEGER, by TEXT, at INTEGER, PRIMARY KEY (u, c, xy, at))"
 ];
 let _marksOK = false;
 let _marksP = null;   // 建表 Promise（并发时只建一次，别 6 个查询各建一遍）
@@ -433,6 +436,25 @@ async function markMetaUpsert(env, u, c, m) {       // m = 组装态卡对象（
          m.bn ? (isFinite(+m.bn.lb) ? +m.bn.lb : 0) : null, m.bn ? (isFinite(+m.bn.sb) ? +m.bn.sb : 0) : null,
          m.nat == null ? null : +m.nat).run();
 }
+// ---------- 回收站（2026-12-19）：删除先入 marktrash 留 60 天，可恢复 + 兼删除审计 ----------
+const TRASH_DAYS = 60;
+async function markTrashAdd(env, u, c, rows, by) {  // rows = [{xy, e, meta}]；meta = 顶层镜像（cs/bn/nat）
+  if (!(await marksInit(env))) return;
+  const at = Date.now();
+  const stmts = [];
+  for (const r of rows) {
+    if (!r || !r.e || !r.xy) continue;
+    const m = r.meta || {};
+    stmts.push(env.DB.prepare(
+      "INSERT OR REPLACE INTO marktrash (u,c,xy,k,t,p,xid,cs_l,cs_v,bn_lb,bn_sb,nat,by,at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+    ).bind(u, c, r.xy, r.e.k === "s" ? "s" : "l", +r.e.t || 0,
+           isFinite(+r.e.p) ? +r.e.p : null, r.e.xid ? String(r.e.xid).slice(0, 40) : null,
+           m.cs ? (m.cs.l || "") : null, m.cs ? (isFinite(+m.cs.v) ? +m.cs.v : null) : null,
+           m.bn ? (isFinite(+m.bn.lb) ? +m.bn.lb : 0) : null, m.bn ? (isFinite(+m.bn.sb) ? +m.bn.sb : 0) : null,
+           m.nat == null ? null : (+m.nat === 1 ? 1 : 0), String(by || "").slice(0, 24), at));
+  }
+  if (stmts.length) await env.DB.batch(stmts);
+}
 // 老格式（数字 / {t,k}）包上 xys，价从镜像带进默认号（纯函数，迁移/快照也用）
 function normMarkG(v, flatP) {
   if (typeof v !== "object" || !v) v = { t: +v || Date.now(), k: "l" };
@@ -442,8 +464,18 @@ function normMarkG(v, flatP) {
   }
   return v;
 }
-async function markUserDel(env, u) {                 // 删账号时连行级数据一起清
+async function markUserDel(env, u, by) {            // 删账号时连行级数据一起清（2026-12-19 先整账号入回收站）
   if (!(await marksInit(env))) return;
+  try {
+    const rs = await env.DB.prepare("SELECT * FROM marks WHERE u = ?").bind(u).all();
+    const mts = await env.DB.prepare("SELECT * FROM markmeta WHERE u = ?").bind(u).all();
+    const mm = {};
+    for (const m of (mts.results || [])) mm[m.c] = m;
+    const byCard = {};
+    for (const r of (rs.results || [])) (byCard[r.c] = byCard[r.c] || []).push(r);
+    for (const [c0, rws] of Object.entries(byCard))
+      await markTrashAdd(env, u, c0, rws.map((r) => ({ xy: r.xy, e: r, meta: mm[c0] || {} })), by || "userDel");
+  } catch (e) { /* 回收站失败不挡删除 */ }
   await env.DB.prepare("DELETE FROM marks WHERE u = ?").bind(u).run();
   await env.DB.prepare("DELETE FROM markmeta WHERE u = ?").bind(u).run();
   await env.DB.prepare("DELETE FROM prices WHERE u = ?").bind(u).run();
@@ -750,6 +782,11 @@ async function dailySnap(env) {
       const d = k.name.slice(5);
       if (/^\d{8}$/.test(d) && d <= cutoff) await env.KV.delete(k.name);   // snap_last 不匹配 8 位日期，天然不动
     }
+    // 回收站清仓（2026-12-19）：marktrash 只留 60 天，到期随每日快照顺手清
+    try {
+      if (await marksInit(env))
+        await env.DB.prepare("DELETE FROM marktrash WHERE at < ?").bind(Date.now() - TRASH_DAYS * 86400000).run();
+    } catch (e2) { console.error("回收站清仓失败：" + e2.message); }
   } catch (e) { console.error("每日快照失败：" + e.message); }
 }
 
@@ -1263,7 +1300,7 @@ async function route(request, env, path, ctx) {
       delete users[u];
       await d1Del(env, "pub_" + u);      // 行级化后这里只是残留备份 blob，一并清
       await d1Del(env, "pubp_" + u);
-      await markUserDel(env, u);         // 行级三表按账号清
+      await markUserDel(env, u, who);    // 行级三表按账号清（2026-12-19 起先进回收站，审计记操作人）
     }
     await putUsers(env, users);
     return J({ ok: true, deleted: doomed });
@@ -1352,6 +1389,7 @@ async function route(request, env, path, ctx) {
       const cur = marks[c];
       // 指了号且还有多条 → 只删那一条；否则整条删（老客户端行为不变）
       if (cur && typeof cur === "object" && cur.xys && Object.keys(cur.xys).length > 1 && cur.xys[xy]) {
+        await markTrashAdd(env, target, c, [{ xy, e: cur.xys[xy], meta: cur }], who);  // 2026-12-19 先入回收站
         delete cur.xys[xy];
         markTop(cur);
         marks[c] = cur;
@@ -1361,6 +1399,8 @@ async function route(request, env, path, ctx) {
         const rest = Object.values(cur.xys).sort((a, z) => (+z.t || 0) - (+a.t || 0))[0] || null;
         await pubpSet(env, target, c, rest && isFinite(+rest.p) ? +rest.p : null);
       } else {
+        // 2026-12-19 整卡删除前整卡入回收站（含各号行 + 镜像）
+        if (cur && cur.xys) await markTrashAdd(env, target, c, Object.entries(cur.xys).map(([x0, e]) => ({ xy: x0, e, meta: cur })), who);
         await markCardDel(env, target, c);             // 行级：整卡删除（记录行 + 镜像行）
         await pubpSet(env, target, c, null);           // 2026-10-10 新规矩：取消发布，定价一并清掉
       }
@@ -1416,6 +1456,80 @@ async function route(request, env, path, ctx) {
       if (isFinite(np)) await pubpSet(env, target, c, +np);
     }
     return J({ ok: true });
+  }
+  // ---------- 回收站（2026-12-19）：GET 看删除记录，POST /trash/rest 恢复 ----------
+  // GET /trash[?u=子账号(仅管理号)] → {cards: {c: [{xy,k,t,p,xid,cs,bn,nat,by,at}]}, days: 60}
+  if (path === "/trash" && request.method === "GET") {
+    let target = who;
+    if (url.searchParams.get("u")) {
+      if (usersGate[who].role !== "admin") return jerr("只有管理号能看别人的回收站", 403);
+      target = safeKey(url.searchParams.get("u"), 24) || who;
+    }
+    if (!(await marksInit(env))) return J({ ok: true, cards: {}, days: TRASH_DAYS });
+    const rs = await env.DB.prepare("SELECT * FROM marktrash WHERE u = ? ORDER BY at DESC LIMIT 5000").bind(target).all();
+    const cards = {};
+    for (const r of (rs.results || [])) {
+      (cards[r.c] = cards[r.c] || []).push({
+        xy: r.xy, k: r.k, t: +r.t || 0, p: isFinite(+r.p) ? +r.p : null, xid: r.xid || null,
+        cs: r.cs_l ? { l: r.cs_l, v: r.cs_v } : null,
+        bn: (r.bn_lb != null || r.bn_sb != null) ? { lb: r.bn_lb || 0, sb: r.bn_sb || 0 } : null,
+        nat: r.nat == null ? null : +r.nat, by: r.by || "", at: +r.at || 0,
+      });
+    }
+    return J({ ok: true, cards, days: TRASH_DAYS });
+  }
+  // POST /trash/rest {c?（不传=全部）, u?(仅管理号)} → 恢复到发布记录。
+  // 同 (c,xy) 多次删除取最新一次；当前 marks 里还挂着的 xy 不覆盖（防旧档盖新标）。
+  if (path === "/trash/rest" && request.method === "POST") {
+    const b = await request.json().catch(() => ({}));
+    let target = who;
+    if (b.u) {
+      if (usersGate[who].role !== "admin") return jerr("只有管理号能恢复别人的记录", 403);
+      target = safeKey(b.u, 24) || who;
+    }
+    if (!(await marksInit(env))) return jerr("回收站没就绪");
+    const wantC = b.c ? safeKey(b.c, 100) : null;
+    const rs = await env.DB.prepare("SELECT * FROM marktrash WHERE u = ? ORDER BY at DESC LIMIT 5000").bind(target).all();
+    const live = new Set(((await env.DB.prepare("SELECT c, xy FROM marks WHERE u = ?").bind(target).all()).results || [])
+      .map((r) => r.c + "|" + r.xy));
+    const seen = new Set(); const pick = []; const metaSample = {};
+    for (const r of (rs.results || [])) {
+      if (wantC && r.c !== wantC) continue;
+      const key = r.c + "|" + r.xy;
+      if (seen.has(key) || live.has(key)) continue;
+      seen.add(key); pick.push(r);
+      if (!metaSample[r.c]) metaSample[r.c] = r;   // 该卡删除时点最新的镜像（cs/bn/nat）
+    }
+    if (!pick.length) return J({ ok: true, restored: 0, cards: [] });
+    const now = Date.now();
+    const stmts = [];
+    for (const r of pick) {
+      stmts.push(env.DB.prepare("INSERT OR REPLACE INTO marks (u,c,xy,k,t,p,xid) VALUES (?,?,?,?,?,?,?)")
+        .bind(target, r.c, r.xy, r.k === "s" ? "s" : "l", +r.t || now, isFinite(+r.p) ? +r.p : null, r.xid || null));
+      stmts.push(env.DB.prepare("DELETE FROM marktrash WHERE u = ? AND c = ? AND xy = ?").bind(target, r.c, r.xy));
+    }
+    await env.DB.batch(stmts);
+    // 顶层镜像 + 定价镜像跟到恢复后的最新一条（cs/bn/nat：现存镜像优先，缺了用删除时点快照补）
+    for (const c0 of Object.keys(metaSample)) {
+      const rows = ((await env.DB.prepare("SELECT * FROM marks WHERE u = ? AND c = ?").bind(target, c0).all()).results || [])
+        .sort((a, z) => (+z.t || 0) - (+a.t || 0));
+      if (!rows.length) continue;
+      const newest = rows[0];
+      const m = normMark({ t: newest.t, k: newest.k, xys: {} }, null);
+      for (const r of rows) m.xys[r.xy] = { t: +r.t || 0, k: r.k === "s" ? "s" : "l", p: isFinite(+r.p) ? +r.p : null, ...(r.xid ? { xid: r.xid } : {}) };
+      const mt0 = (await env.DB.prepare("SELECT * FROM markmeta WHERE u = ? AND c = ?").bind(target, c0).first()) || null;
+      const ts0 = metaSample[c0];
+      const src = mt0 || ts0;
+      if (src) {
+        if (src.cs_l) m.cs = { l: src.cs_l, v: isFinite(+src.cs_v) ? +src.cs_v : null };
+        if (src.bn_lb != null || src.bn_sb != null) m.bn = { lb: isFinite(+src.bn_lb) ? +src.bn_lb : 0, sb: isFinite(+src.bn_sb) ? +src.bn_sb : 0 };
+        if (src.nat != null) m.nat = +src.nat === 1 ? 1 : 0;
+      }
+      markTop(m);
+      await markMetaUpsert(env, target, c0, m);
+      await pubpSet(env, target, c0, isFinite(+newest.p) ? +newest.p : null);
+    }
+    return J({ ok: true, restored: pick.length, cards: Object.keys(metaSample) });
   }
   // 整包合并（登录后把本机旧记录并上云端）：{marks: {c: {t,k} | {t,k,xys}}, prices: {c: 价}, xyp: {c: {号: 价}}}
   if (path === "/pubsync" && request.method === "POST") {
