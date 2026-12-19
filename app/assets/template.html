@@ -5701,6 +5701,65 @@ function openXyMergeIn(dst){
   });
 }
 
+/* 回收站（2026-12-19）：取消发布/删账号清掉的记录云端 marktrash 留 60 天，这里看 + 恢复。
+   恢复走 POST /trash/rest（带 c=恢复该型号，不带=全部）；恢复后 syncMarks 以云端为准拉回本地。
+   12-09 TB 误删 242 条只能靠 D1 回档抢救的事故之后定的规矩。 */
+function openTrash(){
+  if (!AUTH || !AUTH.token){ alert('先登录再看回收站'); return; }
+  var old = document.getElementById('trashmask'); if (old) old.remove();
+  var m = document.createElement('div'); m.id = 'trashmask';
+  m.style.cssText = 'position:fixed;inset:0;background:rgba(16,24,40,.45);z-index:63;display:flex;align-items:center;justify-content:center';
+  m.innerHTML = '<div style="background:#fff;border-radius:12px;padding:18px 20px;box-shadow:var(--shadow);font-size:14px;width:min(520px,92vw);max-height:80vh;display:flex;flex-direction:column">'
+    + '<div style="font-weight:700;margin-bottom:10px">发布记录回收站 <span style="font-weight:400;font-size:12px;color:#8a94a6">云端留 60 天，过期自动清</span></div>'
+    + '<div id="trashbody" style="flex:1;overflow:auto;font-size:12.5px;color:#333">加载中…</div>'
+    + '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">'
+    + '<button class="achip" id="trashrestall" style="background:#2e6be6;border-color:#2e6be6;color:#fff">恢复全部</button>'
+    + '<button class="achip" id="trashno">关闭</button></div></div>';
+  document.body.appendChild(m);
+  function close(){ m.remove(); }
+  m.querySelector('#trashno').addEventListener('click', close);
+  m.querySelector('#trashrestall').addEventListener('click', function(){ doRest('', m); });
+  m.addEventListener('click', function(e){ if (e.target === m) close(); });
+  function fmtT(ts){ try { return new Date(+ts).toLocaleString('zh-CN', { hour12: false }); } catch(e2){ return ''; } }
+  authFetch('/trash', null, true).then(function(j){
+    if (!j || !j.ok){ m.querySelector('#trashbody').textContent = (j && j.msg) || '读取失败'; return; }
+    var cards = j.cards || {}, names = Object.keys(cards);
+    if (!names.length){ m.querySelector('#trashbody').innerHTML = '<div style="color:#8a94a6;padding:20px 0;text-align:center">回收站是空的</div>'; return; }
+    names.sort();
+    m.querySelector('#trashbody').innerHTML = names.map(function(c){
+      var rows = cards[c] || [];
+      var dts = rows.map(function(r){ return fmtT(r.at); }).sort().reverse()[0] || '';
+      return '<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px dashed #eef0f4">'
+        + '<span style="flex:1;min-width:0;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(c) + '</span>'
+        + '<span style="font-size:11.5px;color:#8a94a6;flex:none">' + rows.length + ' 条 · 删于 ' + esc(dts) + '</span>'
+        + '<button class="achip" data-trest="' + esc(c) + '" style="background:#eaf7ee;border-color:#bfe6cb">恢复</button></div>';
+    }).join('');
+    m.querySelector('#trashbody').addEventListener('click', function(e){
+      var b = e.target.closest ? e.target.closest('[data-trest]') : null;
+      if (b) doRest(b.getAttribute('data-trest'), m);
+    });
+  }).catch(function(e){ m.querySelector('#trashbody').textContent = '网络问题：' + e; });
+  function doRest(c, mm){
+    var btns = mm.querySelectorAll('.achip');
+    for (var i = 0; i < btns.length; i++) btns[i].disabled = true;
+    authFetch('/trash/rest', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                               body: JSON.stringify(c ? { c: c } : {}) }, true)
+      .then(function(j){
+        if (j && j.ok){
+          netToast('已恢复 ' + (j.restored || 0) + ' 条发布记录——云端正在拉回');
+          try { syncMarks(); } catch(e2){}
+          mm.remove();
+        } else {
+          netToast((j && j.msg) || '恢复失败');
+          var bb = mm.querySelectorAll('.achip'); for (var k2 = 0; k2 < bb.length; k2++) bb[k2].disabled = false;
+        }
+      }).catch(function(e){
+        netToast('网络问题：' + e);
+        var bb = mm.querySelectorAll('.achip'); for (var k3 = 0; k3 < bb.length; k3++) bb[k3].disabled = false;
+      });
+  }
+}
+
 /* 一键全部取消标记发布（2026-10-14 用户要求）：清空当前登录账号的整份 MARKED，
    定价、闲鱼ID一起没，云端 pub_/pubp_ 逐条整删（worker on=false 连镜像一起清）。
    破坏性大 → 必须输当前账号的登录密码，走 /login 真验证，过了才动第一条。 */
@@ -5736,7 +5795,7 @@ function openUnmarkAll(){
     + _names.map(function(n){ return '<option value="' + esc(n) + '">' + esc(n) + '（' + _src[n] + ' 条）</option>'; }).join('')
     + '</select></div>'
     + '<div id="unallstat" style="font-size:13px;color:#5a6478;line-height:1.8;margin-bottom:12px"></div>'
-    + '<div style="font-size:13px;color:#b45309;margin-bottom:12px">所选范围的发布记录（含闲鱼ID、定价）会清掉，<b>云端同步删除，不可恢复</b>。确认请输入 <b>' + esc(AUTH.u) + '</b> 的登录密码：</div>'
+    + '<div style="font-size:13px;color:#b45309;margin-bottom:12px">所选范围的发布记录（含闲鱼ID、定价）会取消发布，云端先移入回收站（留 60 天，误删可在「闲鱼号管理 → 回收站」恢复）。确认请输入 <b>' + esc(AUTH.u) + '</b> 的登录密码：</div>'
     + '<input id="unallpw" type="password" placeholder="登录密码" style="width:100%;box-sizing:border-box;border:1px solid #d7dce6;border-radius:8px;padding:8px 10px;font-size:13.5px;margin-bottom:6px">'
     + '<div id="unallerr" style="font-size:12.5px;color:#d92d20;min-height:18px"></div>'
     + '<div style="display:flex;gap:8px;justify-content:flex-end">'
@@ -5866,9 +5925,10 @@ function openXyMgr(onchg){
          : '')
       + '<div style="border-top:1px solid #f0d9d6;padding-top:12px;margin-bottom:14px">'
       + '<div style="font-size:12px;color:#8a94a6;margin-bottom:6px">危险操作</div>'
-      + '<div style="display:flex;align-items:center;gap:8px">'
+      + '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">'
       + '<button class="achip" id="xymunall" style="color:#d92d20;border-color:#f0b9b3">取消标记发布</button>'
-      + '<span style="font-size:11.5px;color:#b0b7c3">按号或整个账号清空发布记录，要输登录密码</span></div></div>'
+      + '<button class="achip" id="xymtrash" style="color:#1a7f37;border-color:#bfe6cb">回收站</button>'
+      + '<span style="font-size:11.5px;color:#b0b7c3">清空会先入云端回收站（留 60 天，可恢复）；取消发布要输登录密码</span></div></div>'
       + '<div style="text-align:right"><button class="achip" id="xymok" style="background:#2e6be6;border-color:#2e6be6;color:#fff">完成</button></div></div>';
   }
   render(-1);
@@ -5956,6 +6016,7 @@ function openXyMgr(onchg){
       return;
     }
     if (e.target.closest ? e.target.closest('#xymunall') : null){ openUnmarkAll(); return; }
+    if (e.target.closest ? e.target.closest('#xymtrash') : null){ openTrash(); return; }
     if (e.target.closest ? e.target.closest('#xymok') : null){ m.remove(); return; }
     if (e.target === m) m.remove();
   });
