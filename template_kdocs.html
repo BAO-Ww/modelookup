@@ -1,0 +1,2419 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>型号查询</title>
+<style>
+:root{
+  --bg:#f4f6fa; --card:#fff; --line:#e6eaf2; --line2:#eef1f7;
+  --ink:#1b2431; --ink2:#5b6577; --ink3:#98a2b3;
+  --brand:#2e6be6; --brand-d:#1b47b8; --brand-l:#eaf1ff;
+  --ok:#0f9d58; --ok-l:#e8f6ee; --warn:#c2760a; --warn-l:#fdf3e3;
+  --neg:#d64545;
+  --shadow:0 1px 2px rgba(16,24,40,.04),0 6px 18px rgba(16,24,40,.06);
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;padding:0}
+body{
+  background:var(--bg); color:var(--ink);
+  font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei","PingFang SC","Hiragino Sans GB",sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+.wrap{max-width:1080px;margin:0 auto;padding:0 18px}
+/* 左侧筛选栏（2026-10 五次改版）：搜索 + 品牌/品类/方式 全部移到左边 */
+.side .searchbar{box-shadow:none;padding:0 10px;border-radius:10px}
+.side #q{font-size:14px;padding:11px 0}
+.side .chips{margin:12px 0 0}
+.side .chips .lbl{display:block;width:100%;margin:0 0 2px}
+.side .vsep{display:none}
+.side .pricebar-in{width:70px}
+.side .updbar{margin:12px 0 0}
+/* 子用户发布记录块（侧栏，仅管理号）：占满一行，chip 可换行 */
+#tools .subrec{width:100%;display:block;border-top:1px dashed var(--line2);margin-top:10px;padding-top:8px}
+#tools .subrec .pk{cursor:pointer}
+/* 库存提醒横幅：已发布的型号对应的仓没货了 → 提醒下架 */
+.pubwarn{
+  margin:0 0 10px;padding:9px 14px;border-radius:10px;font-size:13.5px;line-height:1.6;
+  background:#fdf3e3;border:1px solid #f3ddb0;color:#a16207;
+}
+.pubwarn b{color:#7c4a03}
+.pubwarn a{color:#a16207;text-decoration:underline;cursor:pointer}
+.mains{flex:1;min-width:0}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace}
+
+/* ---------- 布局（2026-10 六次改版）----------
+   页头整个删掉；侧栏 position:fixed 钉死在最左边、自己滚，
+   主区留出 280px 边距。 */
+.bodywrap{max-width:none;display:block;padding:10px 16px 40px 276px}
+.side{
+  position:fixed;left:10px;top:10px;bottom:10px;z-index:30;
+  width:250px;overflow-y:auto;
+  background:var(--card);border:1px solid var(--line);border-radius:14px;
+  padding:12px 12px 14px;box-shadow:var(--shadow);
+}
+.mains{min-width:0}
+/* 侧栏底部：更新状态 + 型号数 · 数据时间 */
+.sidefoot{margin:14px 0 0;padding-top:10px;border-top:1px dashed var(--line)}
+.sidefoot .upnote{font-size:11.5px;color:var(--ink3);display:block;line-height:1.6}
+.sidefoot .upnote b{color:var(--ink2)}
+.sidefoot .upnote .spin{display:inline-block;width:11px;height:11px;border:2px solid #cfdcf6;
+  border-top-color:var(--brand);border-radius:50%;animation:sp .8s linear infinite;vertical-align:-2px;margin-right:4px}
+.sidecount{font-size:11.5px;color:var(--ink3);margin-top:6px;line-height:1.6}
+.sidecount b{color:var(--ink2);font-weight:600}
+/* 清理价区间：最低 ~ 最高 横排一行 */
+.pricerow{display:flex;gap:6px;align-items:center;width:100%;margin-top:2px}
+.pricerow .pricebar-in{flex:1;width:auto;min-width:0}
+.pricerow .tilde{color:var(--ink3);font-size:12px;flex:none}
+
+/* ---------- search ---------- */
+main{padding:22px 0 60px}
+.searchbar{
+  display:flex;align-items:center;gap:10px;background:var(--card);
+  border:1px solid var(--line);border-radius:14px;padding:0 14px;
+  box-shadow:var(--shadow);transition:border-color .15s,box-shadow .15s;
+}
+.searchbar:focus-within{border-color:var(--brand);box-shadow:0 0 0 4px rgba(46,107,230,.12),var(--shadow)}
+.searchbar .ic{flex:none;color:var(--ink3)}
+#q{
+  flex:1;border:0;outline:0;background:transparent;padding:16px 0;
+  font-size:17px;color:var(--ink);font-family:inherit;letter-spacing:.3px;min-width:0;
+}
+#q::placeholder{color:#b7c0cf;letter-spacing:0;font-size:15px}
+.clr{
+  border:0;background:#eef1f7;color:var(--ink2);width:26px;height:26px;border-radius:50%;
+  cursor:pointer;font-size:15px;line-height:1;flex:none;
+}
+.clr:hover{background:#e3e8f2}
+
+/* ---------- 筛选条 ----------
+   原来是「品牌 / 品类 / 清理方式 / 价格区间」四行 chip，每行还各挂一个蓝色的
+   「全部 977」，又长又重复（用户反馈「太乱了」）。现在：
+     · 品牌、品类各收成一行，超出 8 个的收进「更多」；
+     · 「全部」不再重复挂总数；
+     · 价格区间并进「清理方式」那一行；chip 也整体压小了一号。 */
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:11px 0 0;align-items:center}
+/* 吸顶筛选头（2026-10-10 晚同 exe 版）：方式/价格类型行 + 筛选结果条钉在顶部不跟走；
+   hint 的 top 由 JS 按 tools 实际高度设（这行会折行，高度不定） */
+.stickhead{position:sticky;top:0;z-index:26;background:var(--card);box-shadow:0 8px 10px -12px rgba(16,24,40,.28);padding-bottom:6px}
+.stickhint{position:sticky;z-index:25;background:var(--card)}
+.chips+.chips{margin-top:7px}
+.chips .lbl{font-size:11.5px;color:var(--ink3);flex:none;margin-right:3px;letter-spacing:.2px}
+.chip{
+  border:1px solid var(--line);background:#fff;color:var(--ink2);
+  padding:4px 11px;border-radius:999px;font-size:12.5px;cursor:pointer;
+  transition:.13s;font-family:inherit;line-height:1.55;
+}
+.chip:hover{border-color:#c9d6ef;color:var(--brand-d)}
+.chip.on{background:var(--brand);border-color:var(--brand);color:#fff;font-weight:600}
+.chip.g.on{background:var(--ok);border-color:var(--ok);color:#fff;font-weight:600}
+.chip.w.on{background:var(--warn);border-color:var(--warn);color:#fff;font-weight:600}
+/* 软件更新按钮发现新版本时的高亮（点过/装完就恢复普通样式） */
+.chip.hot{background:#fff7e8;border-color:#f0c36d;color:#9a6a00;font-weight:700}
+.chip i{font-style:normal;opacity:.6;font-size:10.5px;margin-left:3px}
+/* 「更多 ▾」这种次要按钮 */
+.chip.mini{padding:4px 9px;font-size:12px;color:var(--ink3);border-style:dashed}
+.chip.mini:hover{color:var(--brand-d);border-style:solid}
+.vsep{width:1px;height:16px;background:var(--line);flex:none;margin:0 3px}
+.pricebar-in{
+  width:84px;border:1px solid var(--line);border-radius:8px;padding:5px 8px;font-size:12.5px;
+  font-variant-numeric:tabular-nums;outline:0;font-family:inherit;background:#fff;
+}
+.pricebar-in:focus{border-color:var(--brand);box-shadow:0 0 0 3px rgba(46,107,230,.12)}
+.pc{border:0;background:transparent;color:var(--brand);font-size:12.5px;cursor:pointer;
+  font-family:inherit;padding:2px 4px}
+.pc:hover{color:var(--brand-d);text-decoration:underline;text-underline-offset:3px}
+
+.hint{font-size:12.5px;color:var(--ink3);margin:12px 2px 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;line-height:1.9}
+.hint b{color:var(--ink2)}
+.hint .dot{width:4px;height:4px;border-radius:50%;background:#cfd7e4;flex:none}
+
+/* ---------- 一键更新条（仅通过本地服务打开时显示） ---------- */
+.updbar{
+  display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0 0;
+  background:#fff;border:1px solid #dfe9fb;border-radius:12px;padding:8px 12px;
+  box-shadow:0 1px 2px rgba(16,24,40,.03);
+}
+.updbar .upnote{font-size:12.5px;color:var(--ink3)}
+.updbar .upnote b{color:var(--ink2);font-weight:600}
+.updbar .spin{display:inline-block;width:12px;height:12px;border:2px solid #cfdcf6;
+  border-top-color:var(--brand);border-radius:50%;animation:sp .8s linear infinite;vertical-align:-2px;margin-right:5px}
+@keyframes sp{to{transform:rotate(360deg)}}
+
+/* ---------- cards ---------- */
+.list{display:flex;flex-direction:column;gap:12px}
+.card{
+  background:var(--card);border:1px solid var(--line);border-radius:14px;
+  padding:16px 18px 14px;box-shadow:0 1px 2px rgba(16,24,40,.03);
+  transition:border-color .15s,box-shadow .15s;
+}
+.card:hover{border-color:#d6e0f0;box-shadow:var(--shadow)}
+.card.marked{border-color:#bfe3cd;background:#fcfffd}
+.chead{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.pimg{
+  width:74px;height:74px;object-fit:contain;background:#fff;flex:none;
+  border:1px solid var(--line2);border-radius:10px;
+}
+.pimg.ph{
+  display:flex;align-items:center;justify-content:center;position:relative;
+  color:#c2ccdc;background:#fafbfd;
+}
+.addimg{
+  position:absolute;inset:auto 0 0 0;
+  font:600 11px/1 inherit;color:#2e6be6;background:#eef4ff;
+  border:0;border-top:1px solid #dbe6fb;border-radius:0 0 9px 9px;
+  padding:5px 0;cursor:pointer;width:100%;
+}
+.addimg:hover{background:#e2ecff}
+.kimgdel{
+  position:absolute;top:2px;left:66px;z-index:2;   /* 贴在补图右上角（pimg 74px 宽），别再飘到按钮上 */
+  width:16px;height:16px;line-height:14px;padding:0;border-radius:50%;
+  font:700 11px/14px inherit;text-align:center;cursor:pointer;
+  color:#8a93a5;background:rgba(255,255,255,.92);border:1px solid var(--line);
+  opacity:0;                                       /* 平时完全看不见，鼠标扫到卡片才浮出来 */
+  transition:opacity .15s;
+}
+.chead:hover .kimgdel{opacity:.6}
+.kimgdel:hover{opacity:1;color:#fff;background:#d63838;border-color:#d63838}
+.chead-main{flex:1;min-width:200px}
+.moline{display:flex;align-items:flex-start;gap:10px;flex-wrap:wrap}
+.mo{
+  font-size:18px;font-weight:650;letter-spacing:.4px;color:var(--ink);
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;word-break:break-all;
+}
+.card.marked .mo{color:#0f7a45}
+.pub{
+  display:inline-block;font-size:11px;font-weight:700;color:#0f7a45;background:var(--ok-l);
+  border:1px solid #c9e8d6;border-radius:6px;padding:2px 8px;margin-top:2px;
+}
+.acts{margin-left:auto;display:flex;gap:8px;flex:none}
+.markbtn,.copy{
+  border:1px solid var(--line);background:#fff;color:var(--ink2);
+  border-radius:9px;padding:6px 12px;font-size:12.5px;cursor:pointer;font-family:inherit;
+  transition:.13s;white-space:nowrap;flex:none;
+}
+a.markbtn{text-decoration:none}
+a.markbtn.web{color:var(--brand);border-color:#d5e2ff;background:var(--brand-l)}
+a.markbtn.web:hover{border-color:var(--brand);background:#dde9ff}
+.copy:hover{border-color:var(--brand);color:var(--brand);background:var(--brand-l)}
+.copy.done{border-color:#bfe3cd;color:var(--ok);background:var(--ok-l)}
+.markbtn:hover{border-color:var(--ok);color:var(--ok);background:var(--ok-l)}
+.card.marked .markbtn:not(.web){border-color:#c9e8d6;color:#0f7a45;background:var(--ok-l)}
+.tags{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:4px}
+.tag{
+  font-size:11.5px;padding:2px 9px;border-radius:6px;background:#f2f5fa;color:var(--ink2);border:1px solid var(--line2);
+}
+.tag.b{background:var(--brand-l);color:var(--brand-d);border-color:#d9e4ff;font-weight:600}
+.tag.s{background:#f6f1ff;color:#6b46c1;border-color:#e8defc}
+.tag.h{background:#fff5ec;color:#b45309;border-color:#fbe0c4;font-weight:600}
+.tag.d{background:#f5f6f9;color:#8b95a6;border-color:#e9edf4}
+.nm{font-size:13px;color:var(--ink2);margin:7px 0 0;line-height:1.5}
+
+/* 发往范围（原「全国可发」列）——
+   · loc   = 深圳/惠州/广州/东莞，**所有型号都能发**，所以它永远在
+   · nat-y = 报备后可发全国 / 可发全国（要看地址）
+   · nat-q = 要问过才知道（找品类报备确认 / 一单一询是否能发外地）
+   · nat-s = 仍是本地口径，但表里写了进货年限之类的门槛备注 */
+.pill.loc{background:var(--ok-l);color:#0f7d45;border-color:#c9e8d6}
+.pill.nat-y{background:var(--brand-l);color:var(--brand-d);border-color:#d9e4ff}
+.pill.nat-q{background:var(--warn-l);color:#a16207;border-color:#f0dcbb}
+.pill.nat-s{background:#f5f6f9;color:#7c8698;border-color:#e9edf4}
+
+/* 价格格 */
+.prices{display:grid;grid-template-columns:repeat(auto-fill,minmax(128px,1fr));gap:8px;margin-top:13px}
+.pr{background:#fafbfd;border:1px solid var(--line2);border-radius:10px;padding:8px 11px}
+.pr span{display:block;font-size:11.5px;color:var(--ink3);margin-bottom:2px}
+.pr b{font-size:15.5px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:.2px}
+.pr.hot{background:var(--brand-l);border-color:#d9e4ff}
+.pr.hot b{color:var(--brand-d);font-size:17px}
+/* 零售指导价只是「参考原价」，压低一档即可 —— ⚠ 不要加删除线，用户明确要求正常显示 */
+.pr.rp{background:#fbfbfc}
+.pr.rp b{color:var(--ink2);font-size:15px;font-weight:600}
+.pr b i.orig{font-style:normal;font-size:11.5px;font-weight:400;color:var(--ink3);margin-left:3px;text-decoration:line-through}
+.pr.bonus b{color:#b45309;font-size:15px}
+.pr.qty b{font-size:15px}
+
+.row{display:flex;gap:9px;align-items:baseline;margin-top:9px;font-size:13px;flex-wrap:wrap}
+.row>label{flex:none;width:66px;color:var(--ink3);font-size:12px;letter-spacing:.2px}
+.row .v{color:var(--ink);font-variant-numeric:tabular-nums}
+.pill{
+  display:inline-block;padding:2px 10px;border-radius:999px;font-size:12.5px;font-weight:600;
+  background:#f2f5fa;color:var(--ink2);border:1px solid var(--line2);font-variant-numeric:tabular-nums;
+}
+.pill.ok{background:var(--ok-l);color:var(--ok);border-color:#c9e8d6}
+.pill.no{background:#f5f6f9;color:var(--ink3)}
+.pill.mute{background:#f5f6f9;color:var(--ink3)}
+.pill.sum{background:#eef4ff;color:#1d4fb8;font-weight:600}
+.lnk{
+  border:0;background:transparent;color:var(--brand);font-size:12.5px;cursor:pointer;
+  padding:2px 4px;font-family:inherit;text-decoration:underline;text-underline-offset:3px;
+  text-decoration-color:#bcd0f7;
+}
+.lnk:hover{color:var(--brand-d)}
+/* 仓库明细（现存量10.6）—— 回答「这几台在哪个仓」。
+   颜色按仓库类型分：正品仓绿 / 样机仓蓝 / 次品仓红 / 特价·待送橙 / 机壳·虚拟灰。
+   仓多了只列前 4 个，鼠标停上去出完整列表（title 里有全部）。 */
+.pill.wh{background:#f4f7fc;color:var(--ink2);border-color:#e2e9f4;font-weight:500;font-size:12px;padding:2px 9px}
+.pill.wh em{font-style:normal;font-size:10.5px;color:var(--ink3);margin-left:4px}
+.pill.wh b{margin-left:5px;font-weight:700;color:var(--ink)}
+.pill.wh.ok{background:var(--ok-l);border-color:#c9e8d6}
+.pill.wh.ok b{color:#0f7d45}
+.pill.wh.sky{background:var(--brand-l);border-color:#d9e4ff}
+.pill.wh.sky b{color:var(--brand-d)}
+.pill.wh.bad{background:#fef2f2;border-color:#fbd5d5}
+.pill.wh.bad b{color:#b42318}
+.pill.wh.warn{background:var(--warn-l);border-color:#f0dcbb}
+.pill.wh.warn b{color:#a16207}
+.pill.wh.mute{background:#f5f6f9;border-color:#e9edf4;color:var(--ink3)}
+.pill.whmore{background:#fff;border-style:dashed;color:var(--ink3);font-weight:500;font-size:12px}
+
+/* ---------- 闲鱼定价计算器 ---------- */
+.calc{
+  display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  margin-top:12px;background:#f7faff;border:1px solid #dfe9fb;border-radius:10px;padding:9px 12px;
+}
+.calc .cl{font-size:12px;color:var(--ink3);flex:none}
+.calc input{
+  width:128px;border:1px solid var(--line);border-radius:8px;padding:6px 9px;font-size:14px;
+  font-variant-numeric:tabular-nums;outline:0;font-family:inherit;background:#fff;
+}
+.calc input:focus{border-color:var(--brand);box-shadow:0 0 0 3px rgba(46,107,230,.12)}
+/* 多货源口径名长（同 exe 版）：260px 保住整句不截字 */
+.calc select{
+  border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:13px;
+  font-family:inherit;background:#fff;color:var(--ink2);outline:0;max-width:min(260px,100%);
+}
+.calc .ci{font-size:12px;color:var(--ink3)}
+.calc .ci b{color:var(--ink2);font-weight:600;font-variant-numeric:tabular-nums}
+.calc .cfr{font-size:11.5px;color:var(--ink3);display:inline-flex;align-items:center;gap:4px;cursor:pointer;flex:none;white-space:nowrap}
+.calc .cfr:hover{color:var(--ink2)}
+.calc .cfr input{width:auto;margin:0;accent-color:var(--brand);cursor:pointer}
+.calc .p-out{font-size:14.5px}
+.calc .p-out.pos{color:var(--ok)}
+.calc .p-out.neg{color:var(--neg)}
+
+.empty{text-align:center;padding:56px 20px;color:var(--ink3)}
+.empty svg{opacity:.35;margin-bottom:12px}
+.empty h3{margin:0 0 6px;color:var(--ink2);font-size:15px;font-weight:600}
+.empty p{margin:0;font-size:13px;line-height:2.1}
+.empty code{
+  background:#fff;border:1px solid var(--line);border-radius:6px;padding:2px 7px;
+  font-size:12.5px;color:var(--brand-d);cursor:pointer;font-family:inherit;
+}
+.empty code:hover{border-color:var(--brand);background:var(--brand-l)}
+.more{text-align:center;padding:22px;color:var(--ink3);font-size:13px}
+footer{
+  border-top:1px solid var(--line);margin-top:28px;padding:18px 0 0;
+  font-size:12px;color:var(--ink3);line-height:1.8;
+}
+footer a{color:var(--brand);text-decoration:none}
+footer a:hover{text-decoration:underline}
+@media (max-width:560px){
+  .top .wrap{height:auto;padding-top:10px;padding-bottom:10px;flex-wrap:wrap}
+  .top .meta{margin-left:0;text-align:left;width:100%}
+  .mo{font-size:16px}
+  .pimg{width:58px;height:58px}
+  .kimgdel{left:50px}
+  .prices{grid-template-columns:repeat(auto-fill,minmax(112px,1fr))}
+  .row>label{width:58px}
+  .acts{margin-left:0;width:100%}
+}
+/* ---- 启动骨架（exe 版先出这个，数据到了再换成界面） ---- */
+.boot{text-align:center;padding:72px 20px;color:var(--ink3);font-size:13px}
+.boot .spin{width:26px;height:26px;margin:0 auto 14px;border:2.5px solid #e6eaf2;border-top-color:var(--brand);border-radius:50%;animation:sp .8s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+.empty .dim{color:var(--ink3);font-size:12.5px;margin-top:8px}
+.empty.idle{padding:64px 20px}
+/* ---- 全新机报价那一排（和清理价区分开） ---- */
+.prices.newp{margin-top:9px}
+.prices.newp .pr{background:#f7faff;border-color:#e3ecfb}
+.pr.hot2 b{color:#1d4ed8}
+.pr.tax b{font-size:15.5px}
+.tag.np{background:#eef6ff;color:#1d4ed8;border-color:#d8e7fd;font-weight:600}
+/* ---- 新字段的标签 ---- */
+.row .vs{display:flex;flex-wrap:wrap;gap:6px}
+.pill.ship{background:#f0fbf4;color:#1c7a45;border-color:#cdeedb;font-weight:600}
+/* 「外区加100运费」的两种口径 */
+.pill.ship-y{background:var(--brand-l);color:var(--brand-d);border-color:#d9e4ff}
+.pill.ship-q{background:var(--warn-l);color:#a16207;border-color:#f0dcbb}
+.pill.ship-f{background:#e7f7ec;color:#0f7a45;border-color:#bfe6cd;font-weight:700}
+.pill.src{background:#f7f8fb;color:var(--ink2)}
+.pill.s69{background:#fff8ec;color:#a16207;border-color:#f6e3bd}
+.pill.sub{background:#fff3f3;color:#c2410c;border-color:#fbd9cf}
+.pill.mono{font-variant-numeric:tabular-nums}
+</style>
+</head>
+<body>
+
+<main>
+  <div class="wrap bodywrap">
+    <aside class="side" id="side">
+      <div class="searchbar">
+        <svg class="ic" width="17" height="17" viewBox="0 0 24 24" fill="none">
+          <circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.8"/>
+          <path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        </svg>
+        <input id="q" placeholder="型号 / 品类：BCD-501… / 冰箱" autocomplete="off" spellcheck="false">
+        <button class="clr" id="clr" hidden title="清空">×</button>
+      </div>
+      <div class="chips" id="chips"></div>
+      <div class="chips" id="catchips"></div>
+      <div class="chips stickhead" id="tools">
+        <span class="lbl">方式</span>
+        <button class="chip" data-kind="">全部</button>
+        <button class="chip" data-kind="z" title="非滞销/样机的全新机型号">正品<i id="kc-z">0</i></button>
+        <button class="chip" data-kind="l">滞销清理<i id="kc-l">0</i></button>
+        <button class="chip" data-kind="s">样机清理<i id="kc-s">0</i></button>
+        <span class="vsep"></span>
+        <!-- 价格类型（2026-10-10 用户定稿）：按卡片实际有哪几个价精确归型，单选，再点取消 -->
+        <button class="chip" data-pt="tax"     title="只有价格含税">含税</button>
+        <button class="chip" data-pt="tax_l_s" title="价格含税+滞销清理价+样机清理价 都有">含税+滞销+样机</button>
+        <button class="chip" data-pt="tax_l"   title="价格含税+滞销清理价">含税+滞销</button>
+        <button class="chip" data-pt="tax_s"   title="价格含税+样机清理价">含税+样机</button>
+        <button class="chip" data-pt="s"       title="只有样机清理价">样机价</button>
+        <button class="chip" data-pt="l"       title="只有滞销清理价">滞销价</button>
+        <span class="vsep"></span>
+        <button class="chip g" data-flag="stock">只看有货</button>
+        <button class="chip w" data-flag="send">只看能发外区</button>
+        <button class="chip g" data-flag="hide">只看未发布</button>
+        <button class="chip g" data-flag="pub">已发布</button>
+        <!-- 子用户发布（管理号=看每个子账号；子账号=看自己的）。点名字主区直接列出 TA 发布的卡片 -->
+        <div class="subrec" id="subrec" hidden>
+          <span class="lbl" id="subreclbl">子用户发布</span>
+          <div class="permchips" id="subrecusers" style="display:flex;flex-wrap:wrap;gap:6px"></div>
+        </div>
+        <span class="vsep"></span>
+        <span class="lbl" title="按该型号最低清理价（美的系按拿货价）筛选">清理价</span>
+        <div class="pricerow">
+          <input class="pricebar-in" id="pmin" type="number" min="0" step="1" inputmode="decimal" placeholder="最低">
+          <span class="tilde">~</span>
+          <input class="pricebar-in" id="pmax" type="number" min="0" step="1" inputmode="decimal" placeholder="最高">
+          <button class="pc" id="pclear" hidden>清除</button>
+        </div>
+      </div>
+      <div class="updbar" id="updbar" hidden style="display:none">
+        <!-- 四个操作按钮已移到窗口顶部菜单栏（帮助前）；这里只留隐藏按钮给菜单触发用 -->
+        <button class="chip" id="updbtn">↻ 从金山文档更新数据</button>
+        <button class="chip" id="stkbtn" title="管理号：从用友 YonSuite 拉实时现存量，拉完自动共享给所有子账号；子账号：直接从云端同步管理号共享的库存（不用登用友）">⟳ 更新实时库存</button>
+        <button class="chip" id="appupd" title="检查并安装新版本：下载后在软件里直接静默覆盖安装，不用自己去下">⬆ 软件更新</button>
+        <button class="chip" id="expimg" title="把你自己补的图导出成一个 json 文件（发给我，下次重建直接烤进页面）">导出我补的图</button>
+        <button class="chip" id="impimg" title="导入之前导出的 补图.json">导入补图</button>
+      </div>
+      <input type="file" id="imgfile" accept="image/*" style="display:none">
+      <input type="file" id="jsonfile" accept=".json,application/json" style="display:none">
+      <div class="sidefoot">
+        <span class="upnote" id="updmsg"></span>
+        <div class="sidecount" id="meta"></div>
+      </div>
+    </aside>
+
+    <div class="mains">
+      <div class="pubwarn" id="pubwarn" hidden></div>
+      <div class="hint stickhint" id="hint"></div>
+      <div class="boot" id="boot" hidden><div class="spin"></div><p>正在读取数据…</p></div>
+      <div class="list" id="list"></div>
+      <div class="more" id="more" hidden></div>
+      <footer id="foot"></footer>
+    </div>
+  </div>
+</main>
+
+<script>
+(function(){
+"use strict";
+/* 数据怎么来，有两种：
+   ① 离线单文件版：数据直接烤死在 <script id="payload"> 里（DATA 有值），双击即用；
+   ② exe 版：页面自己只有几十 KB —— 先秒开窗口显示骨架，再去 /api/data 取数据。
+      图片也不塞进页面，改成按需向 /img/<型号> 要（真正懒加载，用得着才解码）。
+   DATA / CFG 都是构建时注入的。 */
+var DATA = /*__DATA__*/null;
+/* CFG 不用注入，按「数据有没有内联」自己判断：
+   内联 = 离线单文件版（图片也是 dataURL）；
+   没内联 = exe 版，数据和图片都走本地 HTTP（页面才几十 KB，窗口秒开）。 */
+var CFG  = DATA
+  ? { fetch: false, imgBase: '',      dataUrl: '' }
+  : { fetch: true,  imgBase: '/img/', dataUrl: '/api/data' };
+var META = {}, ALL = [], IMGS = {}, IMGHAS = null;
+var WEB = null;                  /* 型号 → 官网产品详情页直链（catalog 命中的才有；没有就退回官网搜索页） */
+var FEE  = 0.016;                // 闲鱼平台费率 1.6%
+/* exe 版后台更新状态：price_at/stock_at = 最近一次金山/用友更新时间（侧栏显示）；
+   rev = 后端数据版本号，变了就静默重拉数据，界面无感跟上 */
+var UPSTATE = { price_at: "", stock_at: "", rev: null, fetching: false };
+/* 实时库存（exe 版从用友 YonSuite 拉的现存量，点「更新实时库存」刷新）：
+   STOCK = { 型号norm: { q:现存量, a:可用量, wt:{仓库类型:可用量} } }，键与 norm() 同一套归一 */
+var STOCKDATA = null;
+function stockOf(mo, name, code){
+  var s = STOCKDATA && STOCKDATA.stock;
+  if (!s) return null;
+  /* 2026-10-10 深夜「编码优先、型号兜底」（同 exe 版）：有 YS物料编码 → 编码一对一
+     硬核对（用友 productsku_cCode 同源，SKU 唯一码，零启发式）；没命中/没编码 →
+     退回型号匹配（一字不差 + 系列尾缀唯一例外）。 */
+  if (code){
+    var bc = STOCKDATA.sbc, ck = norm(code);
+    if (bc && ck && bc[ck]) return bc[ck];
+  }
+  var k = norm(mo);
+  if (s[k]) return s[k];                      // 一字不差精确
+  /* 系列尾缀例外（2026-10-10，同 exe 版）：用友键以型号开头 + 整串在全名里 + 唯一命中 */
+  if (!name) return null;
+  var n = norm(name), hit = null;
+  for (var key in s){
+    if (key.length > k.length && key.lastIndexOf(k, 0) === 0 && n.indexOf(key) >= 0){
+      if (hit) return null;
+      hit = s[key];
+    }
+  }
+  return hit;
+}
+/* 库存豁免名单（2026-10-10 用户定稿，同 exe 版）：这些货不走用友库存——
+   货源 HM夏 / 美的 / 容声 / 科沃斯。用友里有没有都当「有货」。 */
+function extStockFree(it){
+  if (!it) return false;
+  if (it._md) return true;                               // 美的 / 容声（LYDF 那套）
+  if (it.b === '美的' || it.b === '容声' || it.b === '科沃斯') return true;
+  return String(it.sfrom || '').trim() === 'HM夏';        // 货源 HM夏
+}
+
+/* ================= 本地存储 ================= */
+var MARK_KEY = 'xy2-published';
+var HIDE_KEY = 'xy2-hidemarked';
+var PRICE_KEY = 'xy2-prices';
+var IMG_KEY = 'xy2-imgs';
+function load(k, d){ try { var v = JSON.parse(localStorage.getItem(k)); return v && typeof v === 'object' ? v : d; } catch(e){ return d; } }
+function save(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){} }
+var MARKED = load(MARK_KEY, {});
+/* 旧记录兼容：以前的值是时间戳数字，现在是 {t: 标记时间, k: 'l'|'s'（正品/样机）}——读入时统一包一层 */
+(function(){
+  var ch = false;
+  Object.keys(MARKED).forEach(function(c){
+    var v = MARKED[c];
+    if (typeof v !== 'object' || v === null){ MARKED[c] = { t: +v || Date.now() }; ch = true; }
+  });
+  if (ch) saveMarks();
+})();
+var PRICES = load(PRICE_KEY, {});
+var MYIMGS = load(IMG_KEY, {});
+/* 换数据源（本地价格表 → 金山文档在线表）之前的旧记录也认：新版 key 还空着就搬过来 */
+(function(){
+  var pairs = [[MARK_KEY, 'xy-published-v1', function(v){ MARKED = v; save(MARK_KEY, v); }],
+               [PRICE_KEY, 'xy-prices-v1',    function(v){ PRICES = v; save(PRICE_KEY, v); }],
+               [IMG_KEY,   'xy-imgs-v1',      function(v){ MYIMGS = v; save(IMG_KEY, v); }]];
+  for (var i = 0; i < pairs.length; i++){
+    var cur = load(pairs[i][0], {});
+    if (Object.keys(cur).length) continue;
+    var old = load(pairs[i][1], {});
+    if (Object.keys(old).length) pairs[i][2](old);
+  }
+})();
+function saveMarks(){ save(MARK_KEY, MARKED); }
+/* ---------- 发布记录云端化（跟账号走，换电脑登录也在） ----------
+   KV 存 pub_<账号>；登录后整包合并一次，之后每标记/取消一条即时推一条。 */
+function pubPush(c, on){
+  if (!AUTH || !AUTH.token) return;
+  /* ⚠ 必须显式带 Content-Type: application/json —— WebView2 里 string body 缺它时
+     预检 OPTIONS 发得出去、实际 POST 却不跟，记录就静默丢了（实测踩坑）。
+     k = 发布的是正品('l')还是样机('s')；p = 当时的闲鱼定价（没填就是 null） */
+  authFetch('/pub', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ c: c, on: on,
+                                             k: (on && MARKED[c] && MARKED[c].k) || null,
+                                             p: (on && isNum(PRICES[c])) ? PRICES[c] : null }) }, true);
+}
+function syncMarks(){
+  if (!AUTH || !AUTH.token) return;
+  authFetch('/pubsync', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ marks: MARKED, prices: PRICES }) }, true)
+    .then(function(j){
+      if (j && j.ok && j.marks){
+        var changed = JSON.stringify(MARKED) !== JSON.stringify(j.marks);
+        MARKED = j.marks; saveMarks();
+        if (changed) run();
+      }
+    });
+}
+function savePrices(){ save(PRICE_KEY, PRICES); }
+function saveMyImgs(){ save(IMG_KEY, MYIMGS); }
+/* ---------- 补图上云（谁补的大家都能看）----------
+   KV: myimgs = {卡片key: dataURL}。补一张推一张；登录后云端比本地多的拉下来合并。
+   推送失败静默（下次 syncImgs 时本地多的会再推上去）。 */
+function imgCloudPush(c){
+  if (!AUTH || !AUTH.token || !MYIMGS[c]) return;
+  authFetch('/myimg', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ c: c, b64: MYIMGS[c] }) }, true);
+}
+function syncImgs(){
+  if (!AUTH || !AUTH.token) return;
+  authFetch('/myimgs').then(function(j){
+    if (!j || !j.ok || !j.imgs) return;
+    var changed = false;
+    Object.keys(j.imgs).forEach(function(c){
+      if (!MYIMGS[c]){ MYIMGS[c] = j.imgs[c]; changed = true; }
+      else if (MYIMGS[c] !== j.imgs[c]){
+        imgCloudPush(c);                       // 本地不一样（可能是后来补的），把本地的推上去
+      }
+    });
+    if (changed){ saveMyImgs(); run(); }
+  }).catch(function(){});
+}
+var hideMarked = false;
+try { hideMarked = localStorage.getItem(HIDE_KEY) === '1'; } catch(e){}
+
+function imgOf(core){
+  if (MYIMGS[core]) return MYIMGS[core];            // 自己补的图优先
+  if (IMGS[core]) return IMGS[core];                // 内联的 dataURL（离线版）
+  // exe 版：图片不内联，交给浏览器按需取，看得见才解码
+  if (CFG.imgBase && IMGHAS && IMGHAS[core]) return CFG.imgBase + encodeURIComponent(core);
+  return null;
+}
+function missCount(){
+  var seen = {}, n = 0;
+  for (var i = 0; i < ALL.length; i++){
+    var c = ALL[i].c;
+    if (seen[c]) continue;
+    seen[c] = 1;
+    if (!imgOf(c)) n++;
+  }
+  return n;
+}
+
+/* ================= 补图 ================= */
+function pickImage(core){
+  var fi = document.getElementById('imgfile');
+  fi.value = '';
+  fi.onchange = function(){
+    var f = fi.files && fi.files[0];
+    if (!f) return;
+    var fr = new FileReader();
+    fr.onload = function(){
+      var im = new Image();
+      im.onload = function(){
+        var w = im.width, h = im.height, s = Math.min(1, 240 / Math.max(w, h));
+        var cv = document.createElement('canvas');
+        cv.width = Math.max(1, Math.round(w * s)); cv.height = Math.max(1, Math.round(h * s));
+        var cx = cv.getContext('2d');
+        cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height);   // 透明图补白底
+        cx.drawImage(im, 0, 0, cv.width, cv.height);
+        MYIMGS[core] = cv.toDataURL('image/jpeg', 0.72);
+        saveMyImgs();
+        run();
+        imgCloudPush(core);              // 上云：所有子账号登录都能看到这张图
+      };
+      im.onerror = function(){ alert('这张图读不出来，换一张试试'); };
+      im.src = fr.result;
+    };
+    fr.readAsDataURL(f);
+  };
+  fi.click();
+}
+function exportMyImgs(){
+  var keys = Object.keys(MYIMGS);
+  if (!keys.length){ alert('你还没有补过图。在缺图的卡片上点「＋ 补图」先补几张吧。'); return; }
+  var blob = new Blob([JSON.stringify(MYIMGS)], { type: 'application/json' });
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = '补图.json';
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(function(){ URL.revokeObjectURL(a.href); }, 4000);
+}
+function importMyImgs(){
+  var fi = document.getElementById('jsonfile');
+  fi.value = '';
+  fi.onchange = function(){
+    var f = fi.files && fi.files[0];
+    if (!f) return;
+    var fr = new FileReader();
+    fr.onload = function(){
+      var n = 0;
+      try {
+        var o = JSON.parse(fr.result);
+        for (var k in o) if (typeof o[k] === 'string' && o[k].indexOf('data:image/') === 0){ MYIMGS[k] = o[k]; n++; }
+      } catch(e){ alert('这个文件不是有效的补图.json'); return; }
+      saveMyImgs(); run();
+      alert('导入成功：' + n + ' 张');
+    };
+    fr.readAsText(f);
+  };
+  fi.click();
+}
+
+/* ================= 归一化（与 build.py 严格一致） ================= */
+function half(s){
+  return String(s == null ? '' : s)
+    .replace(/[\uFF01-\uFF5E]/g, function(c){ return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); })
+    .replace(/\u3000/g, ' ');
+}
+function norm(s){ return half(s).replace(/\s+/g, '').toUpperCase(); }
+function coreOf(s){
+  var n = norm(s);
+  var m = n.match(/[\u4e00-\u9fff]/);
+  if (m && m.index >= 3) return n.slice(0, m.index).replace(/[()\-_/+.,、，]+$/, '');
+  return n;
+}
+function coreOf2(s){
+  var parts = norm(s).split(/[^0-9A-Z\/*\-+.]+/).filter(function(x){ return x.length >= 3; });
+  if (!parts.length) return '';
+  parts.sort(function(a,b){ return b.length - a.length; });
+  return parts[0];
+}
+
+/* ================= 品类归一化 ================= */
+var RE_KITCHEN = /油烟|燃气灶|煤气灶|灶具|洗碗|消毒柜|蒸箱|蒸烤|烤箱|小厨宝|电磁灶|电磁炉|微波炉|集成灶|厨房|厨电/;
+var RE_SMALL = /电饭煲|压力锅|破壁机|空气炸|电水壶|电火锅|电饼铛|绞肉|料理机|榨汁|豆浆|风扇|吸尘|洗地|生活家电|小家电|除湿|加湿|暖风|电暖|门锁|晾衣|晾晒/;
+function catGroup(v){
+  var t = norm(v);
+  if (!t) return '其他';
+  if (t.indexOf('空调') >= 0 || t === '风管机' || t === '小风管' || t === '柜嵌' || t.indexOf('热泵') >= 0 || t.indexOf('家中机') >= 0) return '空调';
+  if (t.indexOf('冰箱') >= 0) return '冰箱';
+  if (t.indexOf('冷柜') >= 0 || t.indexOf('冰柜') >= 0) return '冷柜';
+  if (t.indexOf('洗衣') >= 0) return '洗衣机';
+  if (t.indexOf('热水') >= 0) return '热水器';
+  if (t.indexOf('净水') >= 0 || t.indexOf('净饮') >= 0 || t.indexOf('饮水') >= 0) return '净水';
+  if (t.indexOf('电视') >= 0 || t.indexOf('彩电') >= 0) return '电视';
+  if (RE_KITCHEN.test(t)) return '厨电';
+  if (RE_SMALL.test(t)) return '小家电';
+  return '其他';
+}
+
+/* ================= 建索引（数据到位后才跑） ================= */
+var UID = {}, BRANDS = [], CATS = [];
+function buildIndex(){
+  var i, r;
+  UID = {};
+  for (i = 0; i < ALL.length; i++){
+    r = ALL[i];
+    r._n  = norm(r.mo);
+    r._c2 = coreOf2(r.mo);
+    r._cg = catGroup(r.cat);
+    r._h  = norm([r.cat, r.b, r.n, r.code, r.st, r.note].join(' '));
+    // 美的 / 容声那张表是另一套报价（拿货价·慧买卖 / 给二批 / 价格取整），
+    // 卡片和计算器要跟着换口径 —— 用这三个字段当标记
+    r._md = isNum(r.mh) || isNum(r.m2) || isNum(r.mr);
+    r._uid = i;
+    UID[i] = r;
+  }
+  var mb = {}, mc = {};
+  ALL.forEach(function(it){
+    if (it.b) mb[it.b] = (mb[it.b] || 0) + 1;
+    if (it._cg) mc[it._cg] = (mc[it._cg] || 0) + 1;
+  });
+  BRANDS = Object.keys(mb).map(function(k){ return { k: k, n: mb[k] }; })
+    .sort(function(a,b){ return b.n - a.n; });
+  CATS = Object.keys(mc).map(function(k){ return { k: k, n: mc[k] }; })
+    .sort(function(a,b){ return b.n - a.n; });
+}
+
+function brandOf(it){ return it.b || ''; }
+function nameOf(it){ return it.n || ''; }
+
+var curBrand = '', curCat = '', curKind = '', curPtype = '', flagStock = false, flagSend = false, flagPub = false;
+/* 「全部」浏览模式（同 exe 版）：点品牌/品类/方式的「全部」= 全部显示（不藏三无、不设上限） */
+var curBrowseAll = false;
+/* 子用户发布查看模式（管理号）：点侧栏子用户名 → 主区直接列出 TA 发布的商品卡片；
+   再点一次同名 chip 退出。set = 该用户已发布的型号 key 集合 */
+var SUBVIEW = null;
+
+/* ================= 格式化 ================= */
+function isNum(v){ return typeof v === 'number' && isFinite(v); }
+function money(v){
+  if (v == null) return '';
+  if (!isNum(v)) return String(v);
+  return '¥' + v.toLocaleString('zh-CN', { maximumFractionDigits: 2 });
+}
+function esc(s){
+  return String(s == null ? '' : s)
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function round2(x){ return Math.round(x * 100) / 100; }
+function prCell(label, v, cls){
+  if (v == null || v === '') return '';
+  return '<div class="pr' + (cls ? ' ' + cls : '') + '"><span>' + label + '</span><b>' + esc(money(v)) + '</b></div>';
+}
+
+/* 该型号最低清理价（用于价格区间筛选与计算器默认成本）
+   美的 / 容声没有「清理价」，用「拿货价 · 慧买卖」当基准，别让它们被价格区间筛掉 */
+function lowPrice(it){
+  /* 「送」= 白送，按 0 元参与最低价（同 exe 版） */
+  var a = isNum(it.lpz) ? it.lpz : (it.lpz === '送' ? 0 : null), b = isNum(it.spz) ? it.spz : (it.spz === '送' ? 0 : null);
+  if (a != null && b != null) return Math.min(a, b);
+  var v = (a != null ? a : b);
+  if (v != null) return v;
+  return isNum(it.mh) ? it.mh : null;
+}
+
+/* ================= 闲鱼定价计算器 =================
+   成本下拉逐项受权限控制（p_lpz/p_spz/p_np/p_ny/p_pt）—— 管理号决定子账号能拿哪个价当成本 */
+function costOptions(it){
+  var o = [];
+  // 美的 / 容声那张表是另一套报价：没有清理价，只有拿货价 / 给二批 / 取整
+  if (it._md){
+    if (pok('p_mh') && isNum(it.mh)) o.push({ v: it.mh, l: '拿货价·慧买卖' });
+    if (pok('p_m2') && isNum(it.m2)) o.push({ v: it.m2, l: '给二批价' });
+    if (pok('p_mr') && isNum(it.mr)) o.push({ v: it.mr, l: '价格取整' });
+    return o;
+  }
+  // 成本口径：表里同一个型号可能有好几个价，按「清理价 → 全新机价」排，
+  // 清理价排前面当默认（卖家多半是按清理价拿的货）。
+  // 出库奖励（2026-10-08）：成本下拉保持原价展示，**最后算利润时把奖励加回去**——
+  // 选滞销清理价 → 利润里 +滞销出库奖励；选样机清理价 → +样机出库奖励。
+  // 奖励只在**有奖励列权限**（p_lb/p_sb）时参与，子账号没开就按清理价本身算。
+  var lbOk = pok('p_lb') && isNum(it.lb) && it.lb > 0;
+  var sbOk = pok('p_sb') && isNum(it.sb) && it.sb > 0;
+  if (pok('p_lpz') && (isNum(it.lpz) || it.lpz === '送')) o.push({ v: isNum(it.lpz) ? it.lpz : 0, l: '滞销清理价', bn: lbOk ? it.lb : 0 });
+  if (pok('p_spz') && (isNum(it.spz) || it.spz === '送')) o.push({ v: isNum(it.spz) ? it.spz : 0, l: '样机清理价', bn: sbOk ? it.sb : 0 });
+  if (pok('p_pt')  && isNum(it.pt))  o.push({ v: it.pt,  l: '价格含税' });
+  /* 多货源合并卡：每个货源的含税价各一个成本口径（同 exe 版） */
+  (it.srcs || []).forEach(function(sc){
+    if (it.srcs.length > 1 && pok('p_pt') && isNum(sc.pt) && sc.pt > 0) o.push({ v: sc.pt, l: '价格含税（' + (sc.sfrom || '未标货源') + '）' });
+  });
+  return o;
+}
+function calcHTML(it){
+  // ⚠ 这一行**每个型号都要有**（用户要求）：一个成本价都没有时也照渲染，
+  //    只是成本那栏写「无成本价」，输定价进去「挣」显示 —（总比整行不见了强）
+  var opts = costOptions(it);
+  var saved = PRICES[it.c];
+  var pick = opts.length ? opts[0] : { v: '', l: '无成本价' };
+  var sel;
+  if (opts.length > 1){
+    sel = '<select class="costsel">' + opts.map(function(o){
+      return '<option value="' + o.v + '" data-l="' + esc(o.l) + '" data-bn="' + (o.bn || 0) + '"' + (o.v === pick.v ? ' selected' : '') + '>' + esc(o.l) + ' ' + esc(money(o.v)) + '</option>';
+    }).join('') + '</select>';
+  } else if (opts.length === 1){
+    sel = '<select class="costsel" style="pointer-events:none;border-color:transparent;background:transparent;padding-left:0;font-weight:600;color:#1b2431"><option value="' + pick.v + '" data-l="' + esc(pick.l) + '" data-bn="' + (pick.bn || 0) + '">' + esc(pick.l) + ' ' + esc(money(pick.v)) + '</option></select>';
+  } else {
+    sel = '<select class="costsel" style="pointer-events:none;border-color:transparent;background:transparent;padding-left:0;color:#98a2b3"><option value="" data-l="无成本价">表里没有成本价</option></select>';
+  }
+  return '<div class="calc" data-key="' + esc(it.c) + '">'
+    + '<span class="cl">闲鱼定价</span>'
+    + '<input type="number" min="0" step="1" inputmode="decimal" placeholder="输入你的定价"'
+    + (isNum(saved) ? ' value="' + saved + '"' : '') + '>'
+    + sel
+    /* 发全国要加 100 运费（卖家出），默认算上；只卖深惠广莞就把勾去掉。
+       ⚠ 「可发全国」和「问过才能发全国」的型号都渲染（canNationwide），
+         铁定只发深惠广莞的不出 */
+    + (canNationwide(it)
+       ? '<label class="cfr" title="发深惠广莞以外要加 100 运费，勾上就在利润里扣掉；本地卖可以取消勾选">'
+         + '<input type="checkbox" class="cfrbox" checked> 发全国 −100运费</label>'
+       : '')
+    + '<span class="ci">平台费1.6% <b class="p-fee">—</b></span>'
+    + '<span class="ci">挣 <b class="p-out">—</b></span>'
+    + '</div>';
+}
+function calcUpdate(box){
+  var inp = box.querySelector('input[type=number]');
+  var sel = box.querySelector('.costsel');
+  var cost = parseFloat(sel.value);
+  var price = parseFloat(inp.value);
+  var feeEl = box.querySelector('.p-fee'), outEl = box.querySelector('.p-out');
+  if (!isFinite(price) || price <= 0 || !isFinite(cost)){
+    feeEl.textContent = '—'; outEl.textContent = '—'; outEl.className = 'p-out'; return;
+  }
+  // 出库奖励加回利润：选中「滞销清理价」带滞销奖励、「样机清理价」带样机奖励（选项上 data-bn，无权限时为 0）
+  var bn = 0;
+  try { bn = parseFloat(sel.options[sel.selectedIndex].getAttribute('data-bn')) || 0; } catch(e){}
+  // 发全国运费 100（卖家承担）：勾上就扣；只发深惠广莞的本地单取消勾选
+  var cfr = box.querySelector('.cfrbox');
+  var freight = (cfr && cfr.checked) ? 100 : 0;
+  var fee = round2(price * FEE), profit = round2(price - price * FEE - cost + bn - freight);
+  var tags = [];
+  if (bn > 0) tags.push('含奖' + money(bn));
+  if (freight) tags.push('已扣运费100');
+  feeEl.textContent = money(fee);
+  outEl.textContent = (profit >= 0 ? '+' : '−') + money(Math.abs(profit)) + (tags.length ? '（' + tags.join(' · ') + '）' : '');
+  outEl.className = 'p-out ' + (profit >= 0 ? 'pos' : 'neg');
+}
+
+/* ================= 账号权限（云端 · Cloudflare Worker） =================
+   管理号 + 子账号。启动时校验 token（30 天有效），按权限隐藏内容。
+   权限由管理号在「账号管理」里逐项勾选。 */
+var AUTH = null;
+try { AUTH = JSON.parse(localStorage.getItem('ml_auth') || 'null'); } catch(e){ AUTH = null; }
+/* 2026-10-15 全迁新账号：de5.net 在前；老域名留作解封后备用；workers.dev 国内被墙垫底 */
+var AUTH_HOSTS = ['https://auth.tingjiabaobao.de5.net',
+                  'https://modelookup-auth.tingjiabaobao.workers.dev'];
+/* 权限逐项化（2026-10 五次改版）：价格格 / 计算器成本下拉 / 按钮 全部拆开，
+   管理号在「账号管理」里逐个勾。第三列是分组（管理面板分组显示，只影响 UI 不影响权限 key）。
+   分组按「这权限控制哪里」归类：界面上显示什么 / 卡片价格列 / 定价参考 / 计算器与奖励 / 操作按钮 */
+var PERM_DEFS = [
+  ['live',        '库存明细行（各仓）',        '界面显示'],
+  ['sum',         '汇总行（正品/样机/次品仓）', '界面显示'],
+  ['subsidy',     '补贴栏',                  '界面显示'],
+  ['calc',        '闲鱼定价 / 已发布 / 复制',  '界面显示'],
+  ['pubview',     '「已发布」筛选按钮',        '界面显示'],
+  ['supplier',    '发货 / 货源',              '界面显示'],
+  ['nat',         '发往（可发区域）',          '界面显示'],
+  ['code',        '物料编码行',              '界面显示'],
+  ['p_qty',       '清理数量',                '界面显示'],
+  ['p_mh',        '拿货价·慧买卖',            '价格列'],
+  ['p_m2',        '给二批价',                 '价格列'],
+  ['p_mr',        '价格取整',                 '价格列'],
+  ['p_pt',        '价格含税',                '价格列'],
+  ['p_np',        '滞销价格',                '价格列'],
+  ['p_ny',        '样机价格',                '价格列'],
+  ['p_lp',        '零售指导价',              '定价参考'],
+  ['p_mp',        '官网价',                  '定价参考'],
+  ['p_jd',        '京东价 / 国补后',          '定价参考'],
+  ['p_lpz',       '滞销清理价',              '计算·奖励'],
+  ['p_spz',       '样机清理价',              '计算·奖励'],
+  ['p_lb',        '滞销出库奖励',            '计算·奖励'],
+  ['p_sb',        '样机出库奖励',            '计算·奖励'],
+  ['upd_kdocs',   '金山更新',                '操作按钮'],
+  ['upd_yy',      '用友更新',                '操作按钮'],
+  ['addimg',      '补图 / 导出比价图',        '操作按钮'],
+];
+function authSave(){
+  try { localStorage.setItem('ml_auth', JSON.stringify(AUTH)); } catch(e){}
+  /* 镜像到本地服务存文件：WebView2 被「退出」硬杀时 localStorage 可能没落盘，
+     下次启动从这里兜底恢复（GET/POST /api/token）。AUTH=null 表示退出登录 → 清掉镜像。 */
+  try {
+    fetch('/api/token', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: AUTH ? JSON.stringify(AUTH) : '' }) });
+  } catch(e){}
+}
+function pok(k){
+  if (!AUTH) return false;
+  if (AUTH.role === 'admin') return true;
+  return !!AUTH.perm[k];
+}
+/* 带 X-Token 的云端请求；网络不通时 _st=0，会自动换备用域名试一轮 */
+function authFetch(path, opts, withRetry){
+  opts = opts || {};
+  opts.headers = opts.headers || {};
+  if (AUTH && AUTH.token) opts.headers['X-Token'] = AUTH.token;
+  var hosts = [localStorage.getItem('ml_auth_host') || AUTH_HOSTS[0]];
+  if (withRetry !== false) AUTH_HOSTS.forEach(function(h){ if (hosts.indexOf(h) < 0) hosts.push(h); });
+  function tryOne(i){
+    if (i >= hosts.length){
+      return Promise.resolve({ ok: false, _st: 0, msg: '网络不通' });
+    }
+    return fetch(hosts[i] + path, opts).then(function(r){
+      localStorage.setItem('ml_auth_host', hosts[i]);
+      return r.json().then(function(j){ j._st = r.status; return j; });
+    }).catch(function(){ return tryOne(i + 1); });
+  }
+  return tryOne(0);
+}
+/* ---------- 登录遮罩 + 账号管理面板（用到时才插进 DOM） ---------- */
+var AUTH_CSS = ''
+  + '#authmask{position:fixed;inset:0;background:#f2f4f8;z-index:900;display:flex;align-items:center;justify-content:center}'
+  + '#authmask .acard{background:#fff;border:1px solid #e3e7ef;border-radius:14px;padding:34px 38px;width:330px;box-shadow:0 12px 40px rgba(30,40,60,.12)}'
+  + '#authmask h3{margin:0 0 4px;font-size:19px;color:#1b2431}'
+  + '#authmask .sub{color:#7b8494;font-size:12.5px;margin-bottom:18px}'
+  + '#authmask input{width:100%;box-sizing:border-box;padding:10px 12px;margin:7px 0;border:1px solid #d7dce6;border-radius:9px;font-size:14px}'
+  + '#authmask button.go{width:100%;margin-top:14px;padding:11px;background:#2e6be6;color:#fff;border:0;border-radius:9px;font-size:15px;font-weight:600;cursor:pointer}'
+  + '#authmask .aerr{color:#d92d20;font-size:12.5px;min-height:18px;margin-top:8px}'
+  + '#authmask .arem{display:flex;align-items:center;gap:6px;font-size:12.5px;color:#5b6577;margin-top:10px;cursor:pointer;user-select:none}'
+  + '#authmask .arem input{width:auto;margin:0;accent-color:#2e6be6}'
+  + '#authmask button.go.loading{color:transparent;position:relative;pointer-events:none}'
+  + '#authmask button.go.loading::after{content:"";position:absolute;left:50%;top:50%;width:18px;height:18px;'
+  +   'margin:-9px 0 0 -9px;border-radius:50%;border:2.5px solid rgba(255,255,255,.45);border-top-color:#fff;'
+  +   'animation:mlspin .7s linear infinite}'
+  + '@keyframes mlspin{to{transform:rotate(360deg)}}'
+  + '#adminmask{position:fixed;inset:0;background:rgba(20,26,40,.45);z-index:950;display:flex;align-items:center;justify-content:center}'
+  + '#adminmask .amodal{background:#fff;border-radius:14px;width:min(860px,94vw);max-height:88vh;overflow:auto;padding:22px 26px}'
+  + '#adminmask h3{margin:0 0 12px;font-size:17px;color:#1b2431}'
+  + '.auser{border:1px solid #e3e7ef;border-radius:10px;padding:12px 14px;margin:9px 0}'
+  + '.auser .arow{display:flex;gap:10px;align-items:center;flex-wrap:wrap}'
+  + '.auser input[type=text],.auser input[type=password]{padding:7px 9px;border:1px solid #d7dce6;border-radius:7px;font-size:13px}'
+  + '.auser .uname{width:110px;font-weight:600}'
+  + '.auser .unote{width:120px}'
+  + '.auser .upw{width:110px}'
+  + '.permchips{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px;align-items:center}'
+  /* 权限分组块：两列网格，每组一个小盒子（组名 + 组内 chips），一眼分清控制哪里 */
+  + '.permgroups{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px;margin-top:10px}'
+  + '.pgbox{border:1px solid #e3e7ef;border-radius:10px;padding:8px 10px 9px;background:#fafbfd;min-width:0}'
+  + '.pgbox h5{margin:0 0 7px;font-size:11px;color:#98a2b3;font-weight:700;letter-spacing:1px}'
+  + '.pgbox .pks{display:flex;gap:6px;flex-wrap:wrap}'
+  + '.permgroups .pk{font-size:11.5px;padding:3px 9px;border-radius:99px;border:1px solid #d7dce6;color:#7b8494;cursor:pointer;user-select:none;background:#fff}'
+  + '.permgroups .pk.on{background:#2e6be6;border-color:#2e6be6;color:#fff}'
+  + '.achip{font-size:12px;padding:5px 12px;border-radius:99px;border:1px solid #d7dce6;background:#fff;cursor:pointer;color:#1b2431}';
+function ensureStyles(){
+  if (document.getElementById('authcss')) return;
+  var st = document.createElement('style'); st.id = 'authcss'; st.textContent = AUTH_CSS;
+  document.head.appendChild(st);
+}
+function ensureAuth(){
+  ensureStyles();
+  return new Promise(function(resolve){
+    function finish(){ resolve(); }
+    function showLogin(){
+      var old = document.getElementById('authmask'); if (old) old.remove();
+      var m = document.createElement('div'); m.id = 'authmask';
+      var rem = null; try { rem = JSON.parse(localStorage.getItem('ml_remember') || 'null'); } catch(e){ rem = null; }
+      m.innerHTML = '<div class="acard"><h3>型号查询 · 登录</h3>'
+        + '<div class="sub">没有账号请联系管理员开通</div>'
+        + '<input id="au" placeholder="账号" autocomplete="username"' + (rem && rem.u ? ' value="' + esc(rem.u) + '"' : '') + '>'
+        + '<input id="ap" type="password" placeholder="密码" autocomplete="current-password"' + (rem && rem.p ? ' value="' + esc(rem.p) + '"' : '') + '>'
+        + '<label class="arem"><input type="checkbox" id="arem"' + (rem ? ' checked' : '') + '> 记住账号和密码</label>'
+        + '<button class="go" id="ago">登 录</button>'
+        + '<div class="aerr" id="aerr"></div></div>';
+      document.body.appendChild(m);
+      // 记住了密码只把账号密码填进框里，登录按钮仍要自己点（用户要求不自动登录）
+      function submit(){
+        var u = m.querySelector('#au').value.trim(), p = m.querySelector('#ap').value;
+        if (!u || !p){ m.querySelector('#aerr').textContent = '账号和密码都要填'; return; }
+        var go = m.querySelector('#ago');
+        go.disabled = true; go.classList.add('loading'); go.textContent = '登录中…';
+        m.querySelector('#aerr').textContent = '';
+        var tried = 0;
+        function doLogin(){
+          return authFetch('/login', { method: 'POST', body: JSON.stringify({ u: u, p: p }) }, false)
+            .then(function(j){
+              if (j && j._st === 0 && !j.ok && tried < AUTH_HOSTS.length - 1){
+                tried++;
+                var alt = AUTH_HOSTS.filter(function(h){
+                  return h !== (localStorage.getItem('ml_auth_host') || '');
+                });
+                if (alt.length){ localStorage.setItem('ml_auth_host', alt[0]); return doLogin(); }
+              }
+              return j;
+            });
+        }
+        doLogin().then(function(j){
+            if (j && j.ok){
+              try {
+                if (m.querySelector('#arem').checked) localStorage.setItem('ml_remember', JSON.stringify({ u: u, p: p }));
+                else localStorage.removeItem('ml_remember');
+              } catch(e){}
+              AUTH = { u: j.u, token: j.token, role: j.role, perm: j.perm || {} };
+              authSave();
+              m.remove(); afterAuth(); finish();
+            } else {
+              go.disabled = false; go.classList.remove('loading'); go.textContent = '登 录';
+              m.querySelector('#aerr').textContent = (j && j.msg) || '登录失败，请重试';
+            }
+          });
+      }
+      m.querySelector('#ago').addEventListener('click', submit);
+      m.querySelector('#ap').addEventListener('keydown', function(e){ if (e.key === 'Enter') submit(); });
+    }
+    function proceedAuth(){
+      if (!AUTH){ showLogin(); return; }
+      authFetch('/perm').then(function(j){
+        if (j && j.ok){
+          AUTH.role = j.role; AUTH.perm = j.perm || {}; authSave();
+          afterAuth(); finish();
+        } else if (j && j._st === 0){
+          afterAuth(); finish();       // 云端连不上：先用缓存的权限顶着
+        } else {                       // 401 / 停用
+          AUTH = null; authSave(); showLogin();
+        }
+      });
+    }
+    if (AUTH){ proceedAuth(); return; }
+    /* localStorage 里没有登录态（硬退出没落盘 / 换了缓存目录）→ 从本地服务镜像恢复 */
+    try {
+      fetch('/api/token').then(function(r){ return r.ok ? r.json() : null; }).then(function(j){
+        if (j && j.token){
+          try { AUTH = JSON.parse(j.token); } catch(e){ AUTH = null; }
+          if (AUTH) authSave();
+        }
+      }).catch(function(){}).then(function(){ proceedAuth(); });
+    } catch(e){ proceedAuth(); }
+  });
+}
+function afterAuth(){
+  // 把权限表报给本地服务（exe 版原生菜单点按时校验用；单文件版没有本地服务，静默失败即可）
+  try {
+    fetch('/api/perm', { method: 'POST', body: JSON.stringify(
+      { u: AUTH.u, role: AUTH.role, perm: AUTH.perm || {} }) });
+  } catch(e){}
+  syncMarks();   // 发布记录并到云端（本地旧记录也会被合并上去）
+  // 侧栏「子用户发布 / 我的发布」块：所有角色都有（管理号看子账号、子账号看自己）
+  var sr = document.getElementById('subrec');
+  if (sr){ sr.hidden = false; loadSubRec(); }
+  syncImgs();    // 补图并到云端（别人补的拉下来，自己补的推上去）
+  var bar = document.getElementById('updbar');
+  if (!bar) return;
+  if (document.getElementById('whoami')) return;
+  var chip = document.createElement('button');
+  chip.className = 'chip'; chip.id = 'whoami';
+  chip.textContent = '👤 ' + AUTH.u + (AUTH.role === 'admin' ? '（管理）' : '') + ' · 退出';
+  chip.addEventListener('click', function(){
+    AUTH = null; authSave(); localStorage.removeItem('ml_auth_host'); location.reload();
+  });
+  bar.appendChild(chip);
+  // 账号管理：管理员开全量面板；子账号开「改自己密码」小面板（菜单栏里两个角色都有这项）
+  var ab = document.createElement('button');
+  ab.className = 'chip'; ab.id = 'admbtn'; ab.textContent = '👥 账号管理';
+  ab.addEventListener('click', AUTH.role === 'admin' ? openAdmin : openSelf);
+  bar.appendChild(ab);
+  applyPermBar();
+}
+function applyPermBar(){
+  var b = document.getElementById('updbtn'), s = document.getElementById('stkbtn');
+  if (b) b.hidden = !pok('upd_kdocs');
+  if (s) s.hidden = !pok('upd_yy');
+  // 「已发布」筛选按钮：管理号恒有；子账号由管理号勾「pubview」权限决定
+  var isAdmin = AUTH && AUTH.role === 'admin';
+  var pb = document.querySelector('.chip[data-flag="pub"]');
+  if (pb) pb.hidden = !(isAdmin || pok('pubview'));
+}
+/* ---------- 管理号：账号管理 ---------- */
+function openAdmin(){
+  var old = document.getElementById('adminmask'); if (old) old.remove();
+  var m = document.createElement('div'); m.id = 'adminmask';
+  m.innerHTML = '<div class="amodal"><h3>账号管理 <button class="achip" id="aclose" style="float:right">关闭</button></h3>'
+    + '<div id="aselrow" style="display:flex;align-items:center;gap:8px;margin-bottom:10px">'
+    + '<span style="font-size:12.5px;color:#7b8494;flex:none">选择子用户</span>'
+    + '<select id="asel" style="flex:1;min-width:0;padding:8px 10px;border:1px solid #d7dce6;border-radius:9px;font-size:13.5px;background:#fff;outline:0"></select>'
+    + '</div>'
+    + '<div id="alist">加载中…</div>'
+    + '<div style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap">'
+    + '<button class="achip" id="aadd">＋ 新增子账号</button>'
+    + '<button class="achip" id="asave" style="background:#2e6be6;color:#fff;border-color:#2e6be6">保存全部</button>'
+    + '<button class="achip" id="apubs" title="看每个账号发布过哪些型号（云端记录，跟账号走）">📋 发布记录</button>'
+    + '</div></div>';
+  document.body.appendChild(m);
+  m.querySelector('#aclose').addEventListener('click', function(){ m.remove(); });
+  m.querySelector('#apubs').addEventListener('click', function(){
+    /* 发布记录视图里下拉没意义：藏起来，回账号列表再亮出来 */
+    document.getElementById('aselrow').hidden = true;
+    openPubAll(m);
+  });
+  /* 下拉切换：只显示选中账号的设置块（其余块还在 DOM 里，保存全部时照常收集） */
+  function showSel(){
+    var v = m.querySelector('#asel').value;
+    m.querySelectorAll('#alist .auser').forEach(function(row){
+      row.style.display = ((row.dataset.u || '__new__') === v) ? '' : 'none';
+    });
+  }
+  m.querySelector('#asel').addEventListener('change', showSel);
+  m._showSel = showSel;
+  m.querySelector('#aadd').addEventListener('click', function(){
+    m.querySelector('#alist').appendChild(userRow({ u: '', note: '', disabled: false, hasPw: false, perm: {} }, true));
+    var sel = m.querySelector('#asel');
+    var o = document.createElement('option');
+    o.value = '__new__'; o.textContent = '（新账号，还没起名）';
+    sel.appendChild(o);
+    sel.value = '__new__';
+    showSel();
+  });
+  m.querySelector('#asave').addEventListener('click', function(){
+    var users = [];
+    m.querySelectorAll('.auser').forEach(function(row){
+      var perm = {};
+      row.querySelectorAll('.pk.on').forEach(function(c){ perm[c.dataset.k] = true; });
+      users.push({
+        u: row.querySelector('.uname').value.trim(),
+        note: row.querySelector('.unote').value.trim(),
+        pw: row.querySelector('.upw').value,
+        disabled: row.querySelector('.adis').checked,
+        perm: perm
+      });
+    });
+    m.querySelector('#asave').disabled = true; m.querySelector('#asave').textContent = '保存中…';
+    authFetch('/admin/save', { method: 'POST', body: JSON.stringify({ users: users }) }).then(function(j){
+      m.querySelector('#asave').disabled = false; m.querySelector('#asave').textContent = '保存全部';
+      m.querySelector('#asave').textContent = (j && j.ok) ? '✅ 已保存' : ('❌ ' + ((j && j.msg) || '失败'));
+      setTimeout(function(){ m.querySelector('#asave').textContent = '保存全部'; }, 1800);
+      if (j && j.ok) loadAdminList(m);
+    });
+  });
+  loadAdminList(m);
+}
+function userRow(x, isNew){
+  var d = document.createElement('div'); d.className = 'auser';
+  d.dataset.u = x.u || '__new__';   // 下拉切换按这个对号（新账号还没名字用占位）
+  /* 权限按组分块渲染：每个组一个小盒子（组名 + 全选 + 组内 chips），权限 key 不变 */
+  var groups = [];
+  PERM_DEFS.forEach(function(p){
+    if (!groups.length || groups[groups.length - 1].g !== p[2]) groups.push({ g: p[2], items: [] });
+    groups[groups.length - 1].items.push(p);
+  });
+  var chips = '<div class="permgroups">';
+  groups.forEach(function(gr){
+    chips += '<div class="pgbox"><h5>' + esc(gr.g) + '</h5><div class="pks">';
+    gr.items.forEach(function(p){
+      var on = x.perm && x.perm[p[0]];
+      chips += '<span class="pk' + (on ? ' on' : '') + '" data-k="' + p[0] + '">' + p[1] + '</span>';
+    });
+    chips += '</div></div>';
+  });
+  chips += '</div>';
+  d.innerHTML = '<div class="arow">'
+    + '<input type="text" class="uname" placeholder="账号" value="' + esc(x.u) + '"' + (isNew ? '' : ' readonly') + '>'
+    + '<input type="text" class="unote" placeholder="备注（如：小王）" value="' + esc(x.note) + '">'
+    + '<input type="password" class="upw" placeholder="' + (isNew || !x.hasPw ? '设密码' : '改密码（留空不动）') + '">'
+    + '<label style="font-size:12.5px;color:#7b8494"><input type="checkbox" class="adis"' + (x.disabled ? ' checked' : '') + '> 停用</label>'
+    + (x.hasPw && !isNew ? '' : '<span style="font-size:11.5px;color:#d92d20">新号</span>')
+    + (x.u && x.u !== AUTH.u ? '<button class="achip adel" title="把这个账号整个删掉（保存后生效）" style="color:#d92d20;border-color:#f1c2c2">删除</button>' : '')
+    + '</div>' + chips;
+  var adel = d.querySelector('.adel');
+  if (adel) adel.addEventListener('click', function(){
+    if (confirm('确定删除账号「' + x.u + '」？删除后 TA 无法登录，发布记录也一并清掉。\n（点下面的「保存全部」才真正生效）')){
+      /* 从下拉里也摘掉，切到剩下第一个；真删数据在「保存全部」提交后 */
+      var m = d.closest('#adminmask');
+      d.remove();
+      if (m && m._showSel){
+        var sel = m.querySelector('#asel');
+        Array.prototype.forEach.call(sel.options, function(o){
+          if (o.value === x.u) sel.removeChild(o);
+        });
+        if (!sel.value) {
+          var first = sel.querySelector('option');
+          if (first) sel.value = first.value;
+        }
+        m._showSel();
+      }
+    }
+  });
+  d.querySelectorAll('.pk').forEach(function(c){
+    c.addEventListener('click', function(){ c.classList.toggle('on'); });
+  });
+  return d;
+}
+function loadAdminList(m){
+  authFetch('/admin/list').then(function(j){
+    var box = m.querySelector('#alist');
+    document.getElementById('aselrow').hidden = false;   // 从发布记录视图回来时恢复下拉
+    if (!j || !j.ok){
+      box.innerHTML = '<div style="color:#d92d20;font-size:13px">' + ((j && j.msg) || '拉取失败') + '</div>';
+      return;
+    }
+    /* 下拉：备注（账号名），保存重刷后保持原选中 */
+    var sel = m.querySelector('#asel');
+    var prev = sel.value;
+    sel.innerHTML = '';
+    (j.users || []).forEach(function(x){
+      var o = document.createElement('option');
+      o.value = x.u;
+      o.textContent = (x.disabled ? '⏸ ' : '') + (x.note ? x.note + '（' + x.u + '）' : x.u);
+      sel.appendChild(o);
+    });
+    if (!(j.users || []).length){
+      sel.innerHTML = '<option value="">（还没有子账号）</option>';
+    }
+    var has = Array.prototype.some.call(sel.options, function(o){ return o.value === prev; });
+    if (prev && has) sel.value = prev;
+    box.innerHTML = '';
+    (j.users || []).forEach(function(x){ box.appendChild(userRow(x, !x.hasPw)); });
+    if (!(j.users || []).length){
+      box.innerHTML = '<div style="color:#7b8494;font-size:13px">还没有子账号，点下面「＋ 新增子账号」。</div>';
+    }
+    if (m._showSel) m._showSel();
+  });
+}
+/* 管理号看所有账号的发布记录（云端 /puball）：型号 chips 带时间，带闲鱼定价的显示价 */
+function fmtTs(v){
+  var d = new Date(v);
+  return (d.getMonth() + 1) + '-' + d.getDate() + ' ' + ('0'+d.getHours()).slice(-2) + ':' + ('0'+d.getMinutes()).slice(-2);
+}
+function openPubAll(m){
+  var box = m.querySelector('#alist');
+  box.innerHTML = '<div style="color:#7b8494;font-size:13px">发布记录加载中…</div>';
+  m.querySelector('#apubs').textContent = '← 返回账号列表';
+  m.querySelector('#apubs').onclick = function(){ m.querySelector('#apubs').textContent = '📋 发布记录'; loadAdminList(m); };
+  authFetch('/puball').then(function(j){
+    if (!j || !j.ok){
+      box.innerHTML = '<div style="color:#d92d20;font-size:13px">' + ((j && j.msg) || '拉取失败') + '</div>';
+      return;
+    }
+    var prices = j.prices || {};
+    var html = '';
+    Object.keys(j.all || {}).sort().forEach(function(u){
+      var marks = j.all[u] || {}, ks = Object.keys(marks);
+      ks.sort(function(a, b){ return (tsOf(marks[b])) - (tsOf(marks[a])); });
+      html += '<div class="auser"><div class="arow"><span class="uname">' + esc(u) + '</span>'
+            + '<span style="font-size:12.5px;color:#7b8494">已发布 ' + ks.length + ' 个型号</span></div>';
+      if (ks.length){
+        html += '<div class="permchips">' + ks.map(function(k){
+          var v = marks[k], p = prices[u] && prices[u][k];
+          var t = fmtTs(tsOf(v));
+          var kk = (typeof v === 'object' && v && v.k) ? (v.k === 's' ? '样机' : '正品') : '';
+          return '<span class="pk on" title="标记于 ' + t + '">' + esc(k)
+               + (kk ? ' <i style="font-style:normal;color:#98a2b3">' + kk + '</i>' : '')
+               + (isNum(p) ? ' <b>¥' + esc(money(p)) + '</b>' : '') + '</span>';
+        }).join('') + '</div>';
+      }
+      html += '</div>';
+    });
+    box.innerHTML = html || '<div style="color:#7b8494;font-size:13px">还没有发布记录。</div>';
+  });
+}
+/* 兼容云端两种值格式：旧 = 时间戳数字，新 = {t: 时间戳, p: 定价} */
+function tsOf(v){ return typeof v === 'object' && v ? (v.t || 0) : (v || 0); }
+/* ---------- 侧栏「子用户发布」（管理号）----------
+   点子用户名 → 时间倒序列出 TA 发布的型号 + 闲鱼定价；点型号直接填进搜索框定位。 */
+/* ---------- 侧栏「子用户发布」（管理号）/「我的发布」（子账号）----------
+   管理号：列出每个子账号（不含自己），点名字主区直接列出 TA 发布的卡片；
+   子账号：只有自己一条，看自己发布过什么。 */
+function loadSubRec(){
+  var box = document.getElementById('subrecusers');
+  if (!box) return;
+  var lbl = document.getElementById('subreclbl');
+  if (lbl) lbl.textContent = (AUTH && AUTH.role === 'admin') ? '子用户发布' : '我的发布';
+  box.innerHTML = '<span style="font-size:12px;color:#98a2b3">加载中…</span>';
+  if (AUTH && AUTH.role === 'admin'){
+    authFetch('/puball').then(function(j){
+      if (!j || !j.ok){ box.innerHTML = '<span style="font-size:12px;color:#98a2b3">' + esc((j && j.msg) || '拉取失败') + '</span>'; return; }
+      window._SUBPUB = j;
+      box.innerHTML = '';
+      var us = Object.keys(j.all || {}).sort().filter(function(x){ return x !== AUTH.u; });   // 自己的不放这里
+      us.forEach(function(u){
+        var n = Object.keys(j.all[u] || {}).length;
+        var b = document.createElement('button');
+        b.className = 'pk'; b.textContent = u + ' ' + n;
+        b.addEventListener('click', function(){ showSubRec(u, b); });
+        box.appendChild(b);
+      });
+      if (!us.length) box.innerHTML = '<span style="font-size:12px;color:#98a2b3">子账号还没有发布记录</span>';
+    }).catch(function(){
+      box.innerHTML = '<span style="font-size:12px;color:#98a2b3">网络不通（开了代理请给 kdns.fr 设直连）</span>';
+    });
+  } else {
+    authFetch('/pub').then(function(j){
+      if (!j || !j.ok){ box.innerHTML = '<span style="font-size:12px;color:#98a2b3">' + esc((j && j.msg) || '拉取失败') + '</span>'; return; }
+      window._SUBPUB = { all: (j.marks && Object.keys(j.marks).length) ? { 0: j.marks } : {}, prices: { 0: j.prices || {} } };
+      box.innerHTML = '';
+      var n = Object.keys(j.marks || {}).length;
+      var b = document.createElement('button');
+      b.className = 'pk'; b.textContent = AUTH.u + ' ' + n;
+      b.addEventListener('click', function(){ showSubRec('0', b); });
+      box.appendChild(b);
+    }).catch(function(){
+      box.innerHTML = '<span style="font-size:12px;color:#98a2b3">网络不通（开了代理请给 kdns.fr 设直连）</span>';
+    });
+  }
+}
+function showSubRec(u, btn){
+  var j = window._SUBPUB; if (!j) return;
+  var box = document.getElementById('subrecusers');
+  /* 再点同一个子用户 = 退出查看，主列表恢复 */
+  if (SUBVIEW && SUBVIEW.u === u){
+    SUBVIEW = null;
+    Array.prototype.forEach.call(box.children, function(c){ c.classList.remove('on'); });
+    run();
+    return;
+  }
+  Array.prototype.forEach.call(box.children, function(c){ c.classList.toggle('on', c === btn); });
+  var marks = (j.all || {})[u] || {}, pr = (j.prices || {})[u] || {};
+  SUBVIEW = { u: u, disp: (u === '0' ? AUTH.u : u), set: {}, info: {} };
+  Object.keys(marks).forEach(function(k){
+    SUBVIEW.set[k] = 1;
+    SUBVIEW.info[k] = { t: tsOf(marks[k]), k: (typeof marks[k] === 'object' && marks[k]) ? marks[k].k : null, p: pr[k] };
+  });
+  run();   // 主区直接列出 TA 发布的商品卡片（时间/定价显示在卡片上，侧栏不再堆明细）
+}
+document.getElementById('hint').addEventListener('click', function(e){
+  if (e.target && e.target.id === 'subexit'){
+    SUBVIEW = null;
+    var box = document.getElementById('subrecusers');
+    if (box) Array.prototype.forEach.call(box.children, function(c){ c.classList.remove('on'); });
+    run();
+  }
+});
+/* 子账号：改自己密码的小面板（worker /changepw） */
+function openSelf(){
+  var old = document.getElementById('adminmask'); if (old) old.remove();
+  var m = document.createElement('div'); m.id = 'adminmask';
+  m.innerHTML = '<div class="amodal" style="width:min(420px,94vw)"><h3>我的账号 <button class="achip" id="aclose" style="float:right">关闭</button></h3>'
+    + '<div class="auser"><div class="arow">'
+    + '<span class="uname">' + esc(AUTH.u) + '</span>'
+    + '<span style="font-size:12.5px;color:#7b8494">子账号 · 权限由管理员分配，要调整请联系管理员</span>'
+    + '</div></div>'
+    + '<div class="auser"><div class="arow">'
+    + '<input type="password" class="upw" id="oldpw" placeholder="旧密码" style="flex:1">'
+    + '<input type="password" class="upw" id="newpw" placeholder="新密码（至少4位）" style="flex:1">'
+    + '<button class="achip" id="dochg" style="background:#2e6be6;color:#fff;border-color:#2e6be6">改密码</button>'
+    + '</div><div id="chgmsg" style="font-size:12.5px;margin-top:8px;min-height:16px"></div></div>'
+    + '</div>';
+  document.body.appendChild(m);
+  m.querySelector('#aclose').addEventListener('click', function(){ m.remove(); });
+  m.querySelector('#dochg').addEventListener('click', function(){
+    var msg = m.querySelector('#chgmsg');
+    var o = m.querySelector('#oldpw').value, n = m.querySelector('#newpw').value;
+    if (!o || !n){ msg.style.color = '#d92d20'; msg.textContent = '旧密码新密码都要填'; return; }
+    m.querySelector('#dochg').disabled = true;
+    authFetch('/changepw', { method: 'POST', body: JSON.stringify({ old: o, new: n }) }).then(function(j){
+      m.querySelector('#dochg').disabled = false;
+      if (j && j.ok){ msg.style.color = '#0f7a45'; msg.textContent = '✅ 密码已改好，下次登录用新密码'; m.querySelector('#oldpw').value = ''; m.querySelector('#newpw').value = ''; }
+      else { msg.style.color = '#d92d20'; msg.textContent = (j && j.msg) || '改密码失败'; }
+    });
+  });
+}
+
+/* ================= 卡片 ================= */
+var PH_SVG = '<svg width="26" height="26" viewBox="0 0 24 24" fill="none">'
+  + '<rect x="5" y="3" width="14" height="18" rx="2" stroke="currentColor" stroke-width="1.4"/>'
+  + '<path d="M5 9h14" stroke="currentColor" stroke-width="1.4"/>'
+  + '<circle cx="8.2" cy="6" r="0.9" fill="currentColor"/></svg>';
+/* 「全国可发」列怎么读（用户 2026-10 定稿的口径）：
+   ⚠ 这一列回答的不是「能不能发」，而是「**能不能发到深惠广莞以外**」——
+      所有型号都能发深圳/惠州/广州/东莞，所以卡片上那个绿色的「深惠广莞」永远在。
+   · 空 / 不可以 / 进货小于3年不能发外区 / 进货大于3年可以发外区 → 只发深惠广莞（natk 3）
+   · 可以 / 报备可发全国                                       → 报备后可发全国，看地址（natk 1）
+   · 找品类报备确认 / 一单一询是否能发外地                       → 要问过才知道（natk 2）
+   以后表里冒出没见过的写法 → 保守当「要问过才知道」，原文照显。 */
+var NAT_EXTRA = {
+  '可以': 'y', '报备可发全国': 'y',
+  '找品类报备确认': 'q', '一单一询是否能发外地': 'q',
+  '进货大于3年可以发外区': 's', '进货小于3年不能发外区': 's'
+};
+// 这些值本身就等于「只发深惠广莞」，再显示一个标签就是废话
+var NAT_LOCAL = ['不可以', '不可', '否', 'N', 'n', '0', '0.0', '不', '×', 'x', '不支持'];
+
+/* 「发货区域」列——只有这三种写法需要归一（用户 2026-10 定）：它们说的都是
+   「外区能发，但要加 100 运费」，而包邮的只有深圳/惠州/广州/东莞。
+   其它写法照显原文。 */
+var SHIP_EXTRA = {
+  '全国，含运费':              { t: '全国 · 含运费', k: 'f' },
+  '可发全国加运费100':        { t: '可发全国 · 加100运费', k: 'y' },
+  '报备可发全国加运费100':     { t: '报备可发全国 · 加100运费', k: 'y' },
+  '询问是否可发全国加运费100':  { t: '加100运费可发全国', k: 'q' }
+};
+
+// 发货区域的展示文案（归一的用归一后的，其余照原文）
+function shipTextOf(it){
+  var raw = it.ship == null ? '' : String(it.ship).trim();
+  if (!raw) return null;
+  var m = SHIP_EXTRA[raw];
+  return m ? m.t : raw;
+}
+
+/* 这台能不能「发全国」——决定计算器要不要出「−100运费」勾选框（2026-10-10 用户口径扩大：
+   明确可发全国的和「要问过才能发全国」的都出勾选框——反正外区都要加 100 运费，
+   勾上就按保守算；只有铁定只发深惠广莞的不出。
+   命中条件：全国可发列「可以 / 报备可发全国（y）」或「找品类报备确认 / 一单一询（q）」，
+   或发货区域是「可发全国加运费100 / 询问是否可发全国加运费100」这一族。 */
+function canNationwide(it){
+  var natRaw = String(it.nat == null ? '' : it.nat).replace(/^[\s\-—－–]+/, '').trim();
+  if (natRaw && (NAT_EXTRA[natRaw] === 'y' || NAT_EXTRA[natRaw] === 'q')) return true;
+  var ship = it.ship == null ? '' : String(it.ship).trim();
+  return !!(ship && SHIP_EXTRA[ship] && (SHIP_EXTRA[ship].k === 'y' || SHIP_EXTRA[ship].k === 'q'));
+}
+/* 「发全国」筛选用（同 exe 版）：natk=1/2、发货写「全国」、可发全国加运费100 族都算。
+   全国·含运费的运费卖家已包，不出「−100运费」勾选框，所以只进筛选不进勾选框。 */
+function canSendNationwide(it){
+  if (it.natk === 1 || it.natk === 2) return true;
+  var _sship = String(it.ship == null ? '' : it.ship).trim();
+  if (_sship.indexOf('全国') >= 0) return true;
+  var _sm = SHIP_EXTRA[_sship];
+  return !!(_sm && (_sm.k === 'y' || _sm.k === 'q'));
+}
+
+function renderItem(it){
+  var nm = nameOf(it);
+  var marked = !!MARKED[it.c];
+  var img = imgOf(it.c);
+  var mine = !!MYIMGS[it.c];
+
+  /* ---------- 报价（两套口径） ----------
+       · 海尔 / 卡萨帝：滞销·样机清理价 + 出库奖励 + 清理数量，下面接一行全新机报价
+       · 美的 / 容声（「美的」页）：拿货价·慧买卖 / 给二批 / 取整，下面接京东价 + 参考闲鱼价 */
+  var g = [], pg = [];
+  var hot = null;
+  var live = stockOf(it.mo, nameOf(it), it.code);   // 编码优先（硬核对），型号兜底
+  if (it._md){
+    if (pok('p_mh') && isNum(it.mh)) { g.push(prCell('拿货价 · 慧买卖', it.mh, 'hot')); hot = it.mh; }
+    if (pok('p_m2') && isNum(it.m2)) g.push(prCell('价格 · 给二批', it.m2));
+    if (pok('p_mr') && isNum(it.mr)) g.push(prCell('价格取整', it.mr));
+    if (pok('p_lp') && isNum(it.lp) && it.lp > 0) g.push(prCell('零售指导价', it.lp, 'rp'));
+    // 官网价：美的商城快照（mop = 商城划线原价，比现售价高才显示）
+    if (pok('p_mp') && isNum(it.mp)){
+      var mo = isNum(it.mop) && it.mop > it.mp ? '<i class="orig">' + esc(money(it.mop)) + '</i>' : '';
+      g.push('<div class="pr rp"><span>官网价</span><b>' + esc(money(it.mp)) + mo + '</b></div>');
+    }
+    // 官方参考价（用来定价）：京东价 / 国补后（零售指导价、官网价在上一行里已有）
+    if (pok('p_jd') && isNum(it.jd)) pg.push(prCell('京东价 / 国补后', it.jd));
+  } else {
+    if (pok('p_pt') && isNum(it.pt) && it.pt > 0) g.push(prCell('价格含税', it.pt, 'tax'));
+    /* 多货源合并卡：价格含税每个货源各一格（同 exe 版） */
+    (it.srcs || []).forEach(function(sc){
+      if (it.srcs.length > 1 && pok('p_pt') && isNum(sc.pt) && sc.pt > 0) g.push(prCell('价格含税·' + (sc.sfrom || '未标货源'), sc.pt, 'tax'));
+    });
+    if (pok('p_lpz') && ((isNum(it.lpz) && it.lpz > 0) || it.lpz === '送')) { g.push(prCell('滞销清理价', it.lpz, 'hot')); hot = isNum(it.lpz) ? it.lpz : 0; }
+    if (pok('p_spz') && ((isNum(it.spz) && it.spz > 0) || it.spz === '送')) { g.push(prCell('样机清理价', it.spz, hot == null ? 'hot' : '')); if (hot == null) hot = isNum(it.spz) ? it.spz : 0; }
+    if (pok('p_lp') && isNum(it.lp) && it.lp > 0) g.push(prCell('零售指导价', it.lp, 'rp'));
+    if (pok('p_lb') && isNum(it.lb)) g.push(prCell('滞销出库奖励', it.lb, 'bonus'));
+    if (pok('p_sb') && isNum(it.sb)) g.push(prCell('样机出库奖励', it.sb, 'bonus'));
+    /* 清理数量（2026-10 三次改版）：= 用友实时库存各仓数量加总；没拉过实时时退回金山表列。
+       豁免名单（HM夏/美的/容声/科沃斯）不走用友，永远按表里的计划清理量显示 */
+    var qn = !extStockFree(it) && live && isNum(live.a) ? Math.round(live.a)
+           : (isNum(it.lq) ? it.lq : (isNum(it.sq) ? it.sq : null));
+    if (pok('p_qty') && qn != null) g.push('<div class="pr qty"><span>清理数量</span><b>' + qn + '</b></div>');
+  }
+
+  /* ---------- 发往范围（原「全国可发」列） ---------- */
+  var natRaw = String(it.nat == null ? '' : it.nat).replace(/^[\s\-—－–]+/, '').trim();
+  // 深惠广莞是所有型号的底线，而且**只有这里包邮**（用户口径）；外区要发就得加运费
+  var natHTML = '<span class="pill loc">深惠广莞 · 包邮</span> ';
+  /* 表里光写「可以」的其实说的是「能发全国，但要加 100 运费」——按用户口径写明白 */
+  var NAT_LABEL = { '可以': '可发全国 · 加100运费' };
+  if (natRaw && NAT_LOCAL.indexOf(natRaw) < 0){
+    natHTML += '<span class="pill nat-' + (NAT_EXTRA[natRaw] || 'q') + '">' + esc(NAT_LABEL[natRaw] || natRaw) + '</span> ';
+  }
+
+  /* ---------- 库存（用友 YonSuite 实时数据，点「更新实时库存」刷新） ----------
+     2026-10 二次改版：可用/现存总数不要了 —— 只显示「什么仓有几个」，
+     一个仓一个 pill：仓名（类型）数量；4 个以上的收进「等 N 个仓」，全量在 title 里。 */
+  var liveHTML = '';
+  if (live && ((live.whs && live.whs.length) || (live.wt && Object.keys(live.wt).length))){
+    var LIVE_CLS = { '正品仓': 'ok', '样机仓': 'sky', '次品仓': 'bad',
+                     '机壳仓': 'mute', '特价仓': 'warn', '待送仓': 'warn' };
+    var liveHead = '用友实时数据 · 拉取于 ' + ((STOCKDATA && STOCKDATA.ts) || '')
+                 + '\n可用 ' + Math.round(live.a || 0) + ' / 现存 ' + Math.round(live.q || 0);
+    var whs = live.whs || [];
+    if (whs.length){
+      var fullW = liveHead + '\n' + whs.map(function(x){
+        return x.w + (x.t ? '（' + x.t + '）' : '') + '  ' + Math.round(x.n);
+      }).join('\n');
+      var WMAX = 4;
+      for (var wi = 0; wi < whs.length && wi < WMAX; wi++){
+        var wx = whs[wi];
+        liveHTML += '<span class="pill wh' + (LIVE_CLS[wx.t] ? ' ' + LIVE_CLS[wx.t] : '') + '" title="' + esc(fullW) + '">'
+                  + esc(wx.w) + (wx.t ? '<em>' + esc(wx.t) + '</em>' : '') + '<b>' + Math.round(wx.n) + '</b></span> ';
+      }
+      if (whs.length > WMAX){
+        liveHTML += '<span class="pill whmore" title="' + esc(fullW) + '">等 ' + whs.length + ' 个仓</span>';
+      }
+    } else {
+      /* 老缓存（stock_live.json 里还没有仓名明细）→ 退回按仓库类型显示 */
+      var parts = [];
+      for (var lk in live.wt){ parts.push(lk + ' ' + Math.round(live.wt[lk])); }
+      parts.sort(function(x, y){ return parseFloat(y.split(' ')[1]) - parseFloat(x.split(' ')[1]); });
+      var fullT = liveHead + '\n' + parts.join(' / ');
+      for (var lv = 0; lv < parts.length && lv < 4; lv++){
+        var pa = parts[lv].split(' ');
+        liveHTML += '<span class="pill wh' + (LIVE_CLS[pa[0]] ? ' ' + LIVE_CLS[pa[0]] : '') + '" title="' + esc(fullT) + '">'
+                  + esc(pa[0]) + '<b>' + pa[1] + '</b></span> ';
+      }
+      if (parts.length > 4){
+        liveHTML += '<span class="pill whmore" title="' + esc(fullT) + '">等 ' + parts.length + ' 类仓</span>';
+      }
+    }
+  }
+
+  /* 豁免名单（HM夏/美的/容声/科沃斯）：用友数据一律不看（避免型号撞名误绑）——库存行恒显「有货」 */
+  if (extStockFree(it)){
+    liveHTML = '<span class="pill ok" title="这台不走用友库存（外供货源/外品牌），始终按有货处理">有货</span>';
+  }
+
+  /* ---------- 发货 ----------
+     表里这三种写法说的其实是「外区要加 100 运费」，归一下更好读（用户要求）：
+        可发全国加运费100 / 报备可发全国加运费100 / 询问是否可发全国加运费100
+     其它写法（深圳/惠州/广州/东莞、全国，含运费、广东全省…）照显原文，title 里也留着原话。 */
+  var shipHTML = '';
+  if (it.srcs && it.srcs.length > 1){
+    /* 多货源合并卡：每个货源各显各的发货方式，胶囊尾缀货源名（同 exe 版） */
+    it.srcs.forEach(function(sc){
+      if (!sc.ship) return;
+      var sm2 = SHIP_EXTRA[String(sc.ship).trim()];
+      shipHTML += '<span class="pill ship' + (sm2 ? ' ship-' + sm2.k : '') + '" title="表里写：' + esc(sc.ship) + (sc.sfrom ? '（' + esc(sc.sfrom) + '）' : '') + '">'
+                + esc(sm2 ? sm2.t : sc.ship) + (sc.sfrom ? ' · ' + esc(sc.sfrom) : '') + '</span> ';
+    });
+  } else {
+    if (it.ship){
+      var sm = SHIP_EXTRA[String(it.ship).trim()];
+      shipHTML += '<span class="pill ship' + (sm ? ' ship-' + sm.k : '') + '" title="表里写：' + esc(it.ship) + '">'
+                + esc(sm ? sm.t : it.ship) + '</span> ';
+    }
+    if (it.sfrom) shipHTML += '<span class="pill src">货源 ' + esc(it.sfrom) + '</span> ';
+  }
+
+  /* ---------- 补贴 ----------
+     2026-10 三次改版：补贴数据换源 —— 「深圳以旧换新集团商品中心」在线表按型号搜出
+     69码 + 售价，两个都展示；这张表里搜不到的型号退回显示价格表里原有的 69码。 */
+  var subHTML = '';
+  var sub2 = it.sub2;
+  if (sub2 && sub2.c){
+    var subTitle = '深圳以旧换新集团商品中心';
+    subHTML += '<span class="pill s69" title="' + esc(subTitle) + '">69码 ' + esc(sub2.c) + '</span> ';
+    if (isNum(sub2.p)) subHTML += '<span class="pill sub" title="' + esc(subTitle) + '">售价 ' + money(sub2.p) + '</span> ';
+  } else if (it.s69){
+    subHTML += '<span class="pill s69">69码 ' + esc(it.s69) + '</span> ';
+  } else {
+    subHTML = '<span class="pill mute">没有补贴</span>';
+  }
+
+  /* ---------- 闲鱼 ----------
+     利润同理：它 = 闲鱼价 - 平台费 - 成本，没填闲鱼价时算出来是负数，别显示。 */
+  /* 闲鱼行（ID/价/利润）已按用户要求整行下掉（2026-10-08）：卡片不再显示。
+     it.xyid / it.xyp 数据保留，「导出比价图」里还在用。 */
+
+  /* ---------- 汇总（2026-10 三次改版）：正品仓几台 / 样机仓几台 / 次品仓几台 ----------
+     四次改版：跟库存行一样拆开 —— 一个仓类型一个 pill，别全挤在一个里。 */
+  var sumHTML = '';
+  if (live && live.wt && Object.keys(live.wt).length && !extStockFree(it)){
+    var SORD = ['正品仓', '样机仓', '次品仓'];
+    var LIVE_CLS2 = { '正品仓': 'ok', '样机仓': 'sky', '次品仓': 'bad',
+                      '机壳仓': 'mute', '特价仓': 'warn', '待送仓': 'warn' };
+    var skeys = Object.keys(live.wt).sort(function(x, y){
+      var ix = SORD.indexOf(x), iy = SORD.indexOf(y);
+      return (ix < 0 ? 9 : ix) - (iy < 0 ? 9 : iy);
+    });
+    var sumFull = '用友实时数据 · 拉取于 ' + ((STOCKDATA && STOCKDATA.ts) || '')
+                + '\n可用 ' + Math.round(live.a || 0) + ' / 现存 ' + Math.round(live.q || 0);
+    for (var si = 0; si < skeys.length; si++){
+      var sk = skeys[si], scls = LIVE_CLS2[sk] || '';
+      sumHTML += '<span class="pill sum' + (scls ? ' ' + scls : '') + '" title="' + esc(sumFull) + '">'
+               + esc(sk) + ' ' + Math.round(live.wt[sk]) + ' 台</span> ';
+    }
+  }
+
+  var stTxt = it.st || it.t2 || '';
+
+  /* 官网按钮：**产品详情页直链优先**（catalog 官网库命中的型号，后台按型号给好 URL）；
+     没直链的退回品牌官网搜索页。美的/容声走各自官方商城搜索页。
+     美的商城是 hash 路由；容声在海信商城。 */
+  function webOf(x){
+    var u = WEB && WEB[x.c];
+    if (u) return u;
+    var m = encodeURIComponent(x.mo || x.c || '');
+    if (!m) return '';
+    if (x.b === '卡萨帝') return 'https://www.casarte.com/search/?searchword=' + m;
+    if (x.b === '海尔' || x.b === '统帅') return 'https://www.haier.com/cn/search/?q=' + m;
+    if (x.b === '美的') return 'https://www.midea.cn/#/search?keyword=' + m;
+    if (x.b === '容声') return 'https://mall.hisense.com/search?q=' + m;
+    return '';
+  }
+  var webUrl = webOf(it);
+
+  return '<article class="card' + (marked ? ' marked' : '') + '" data-key="' + esc(it.c) + '">'
+    + '<div class="chead" style="position:relative">'
+    + (img ? '<img class="pimg" loading="lazy" src="' + img + '" alt="">'
+           : '<div class="pimg ph">' + PH_SVG + (pok('addimg') ? '<button class="addimg" data-addimg="' + esc(it.c) + '">＋ 补图</button>' : '') + '</div>')
+    + (mine ? '<button class="kimgdel" data-delimg="' + esc(it.c) + '" title="删掉我补的这张图">×</button>' : '')
+    + '<div class="chead-main"><div class="moline">'
+    + '<span class="mo">' + esc(it.mo) + '</span>'
+    + '<span class="pub"' + (marked ? '' : ' hidden') + '>已发布' + (marked && MARKED[it.c] ? ' · ' + kindLabel(MARKED[it.c]) : '') + '</span>'
+    + '<span class="acts">'
+    + (pok('calc') ? '<button class="markbtn" data-mark="' + esc(it.c) + '">' + (marked ? '取消发布' : '标记已发布') + '</button>' : '')
+    + (pok('calc') ? '<button class="copy" data-copy="' + it._uid + '">复制</button>' : '')
+    + (webUrl ? '<a class="markbtn web" href="' + esc(webUrl) + '" target="_blank" rel="noopener" title="打开品牌官网（对应型号）">官网</a>' : '')
+    + '</span></div>'
+    + '<div class="tags">'
+    + (SUBVIEW && SUBVIEW.info && SUBVIEW.info[it.c]
+       ? '<div class="publine" style="width:100%;font-size:12px;color:var(--ink3);margin:0 0 4px">发布于 '
+         + esc(fmtTs(SUBVIEW.info[it.c].t))
+         + (SUBVIEW.info[it.c].k ? ' · ' + (SUBVIEW.info[it.c].k === 's' ? '样机' : '正品') : '')
+         + (isNum(SUBVIEW.info[it.c].p) ? ' · 闲鱼定价 <b style="color:var(--ink2)">¥' + esc(money(SUBVIEW.info[it.c].p)) + '</b>' : '')
+         + '</div>' : '')
+    + (it.b ? '<span class="tag b">' + esc(it.b) + '</span>' : '')
+    + (it.cat ? '<span class="tag">' + esc(it.cat) + '</span>' : '')
+    + (stTxt ? '<span class="tag d">' + esc(stTxt) + '</span>' : '')
+    + (it._md ? '<span class="tag np">美的系报价</span>'
+       : it.k === 'ls' ? '<span class="tag s">滞销+样机</span>'
+       : it.k === 'l' ? '<span class="tag s">滞销清理</span>'
+       : it.k === 's' ? '<span class="tag s">样机清理</span>'
+       : '<span class="tag np">全新机</span>')
+    + '</div>'
+    + (nm ? '<div class="nm">' + esc(nm) + '</div>' : '')
+    + '</div></div>'
+    + (pok('calc') ? calcHTML(it) : '')
+    + (pg.length ? '<div class="prices newp">' + pg.join('') + '</div>' : '')
+    + (g.length ? '<div class="prices">' + g.join('') + '</div>' : '')
+    /* 每行一个独立权限（2026-10 六次改版）：汇总=sum 库存=live 发货=supplier
+       发往=nat 补贴=subsidy 物料编码=code，管理号在「账号管理」里逐行勾 */
+    + (pok('sum') && sumHTML ? '<div class="row"><label>汇总</label><span class="vs">' + sumHTML + '</span></div>' : '')
+    + (pok('live') && liveHTML ? '<div class="row"><label>库存</label><span class="vs">' + liveHTML + '</span></div>' : '')
+    + (pok('supplier') && shipHTML ? '<div class="row"><label>发货</label><span class="vs">' + shipHTML + '</span></div>' : '')
+    // 美的系只在「美的」页里有报价，没有发货区域那一列 —— 不写「发往」免得误导
+    + (pok('nat') && !it._md && natHTML ? '<div class="row"><label>发往</label><span class="vs">' + natHTML + '</span></div>' : '')
+    + (pok('subsidy') && subHTML ? '<div class="row"><label>补贴</label><span class="vs">' + subHTML + '</span></div>' : '')
+    /* 闲鱼行（ID/价/利润）整行下掉（2026-10-08 用户要求），导出比价图里仍保留 */
+    + (pok('code') && it.code ? '<div class="row"><label>物料编码</label><span class="v mono">' + esc(it.code) + '</span></div>' : '')
+    + '</article>';
+}
+
+/* ================= 复制 ================= */
+function copyText(it){
+  var L = [it.mo];
+  if (it.n) L.push(it.n);
+  var pairs = [
+    ['品牌', it.b], ['品类', it.cat], ['产品状态', it.st],
+    ['零售指导价', it.lp > 0 ? money(it.lp) : null],
+    ['滞销清理价', money(it.lpz)], ['滞销出库奖励', money(it.lb)], ['滞销清理数量', it.lq],
+    ['样机清理价', money(it.spz)], ['样机出库奖励', money(it.sb)], ['样机清理数量', it.sq],
+    ['发货区域', shipTextOf(it)], ['货来源', it.sfrom],
+    ['价格含税', money(it.pt)],
+    ['补贴69码', (it.sub2 && it.sub2.c) ? it.sub2.c : it.s69],
+    ['补贴售价', it.sub2 && isNum(it.sub2.p) ? money(it.sub2.p) : null],
+    ['闲鱼商品ID', it.xyid], ['闲鱼价格', money(it.xyp)],
+    ['利润', it._md ? null : money(it.profit)],
+    // 美的 / 容声那张表的报价口径
+    ['拿货价·慧买卖', money(it.mh)], ['价格·给二批', money(it.m2)],
+    ['价格取整', money(it.mr)],
+    ['官网价', money(it.mp) + (isNum(it.mop) && it.mop > it.mp ? '（原价 ' + money(it.mop) + '）' : '')],
+    ['京东价/国补后', money(it.jd)],
+    ['物料编码', it.code]
+  ];
+  pairs.forEach(function(p){
+    if (p[1] != null && p[1] !== '' && p[1] !== 0) L.push(p[0] + '：' + p[1]);
+  });
+  // 实时库存（用友 YonSuite，唯一库存来源）—— 只写「什么仓有几个」
+  var lv = stockOf(it.mo, nameOf(it), it.code);
+  if (lv && ((lv.whs && lv.whs.length) || (lv.wt && Object.keys(lv.wt).length))){
+    if (lv.whs && lv.whs.length){
+      L.push('库存（' + ((STOCKDATA && STOCKDATA.ts) || '') + '）：' + lv.whs.map(function(x){
+        return x.w + (x.t ? '（' + x.t + '）' : '') + ' ' + Math.round(x.n);
+      }).join('；'));
+    } else {
+      var lvparts = [];
+      for (var lkk in lv.wt){ lvparts.push(lkk + ' ' + Math.round(lv.wt[lkk])); }
+      lvparts.sort(function(x, y){ return parseFloat(y.split(' ')[1]) - parseFloat(x.split(' ')[1]); });
+      L.push('库存（' + ((STOCKDATA && STOCKDATA.ts) || '') + '）：' + lvparts.join(' / '));
+    }
+  }
+  // 发往范围：所有海尔系型号都能发深惠广莞；表里另外写了口径的，连原文一起带上。
+  // 美的 / 容声那张表没有「发货区域」列 → 不写，免得编
+  if (!it._md){
+    var lc = '深圳/惠州/广州/东莞';
+    var nv = String(it.nat == null ? '' : it.nat).replace(/^[\s\-—－–]+/, '').trim();
+    if (nv && NAT_LOCAL.indexOf(nv) < 0) lc += '；' + nv;
+    L.push('可发范围：' + lc);
+  }
+  return L.join('\n');
+}
+function toast(btn, ok){
+  var old = btn.textContent;
+  btn.textContent = ok ? '已复制' : '复制失败';
+  btn.classList.toggle('done', ok);
+  setTimeout(function(){ btn.textContent = old; btn.classList.remove('done'); }, 1400);
+}
+function doCopy(text, btn){
+  if (navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(text).then(function(){ toast(btn, true); }, function(){ fb(text, btn); });
+  } else { fb(text, btn); }
+}
+function fb(text, btn){
+  try{
+    var ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.top = '-1000px';
+    document.body.appendChild(ta); ta.select();
+    var ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    toast(btn, ok);
+  }catch(e){ toast(btn, false); }
+}
+
+/* ================= 筛选 ================= */
+var pminV = null, pmaxV = null;
+function readPrice(){
+  pminV = parseFloat(pminEl.value); if (!isFinite(pminV)) pminV = null;
+  pmaxV = parseFloat(pmaxEl.value); if (!isFinite(pmaxV)) pmaxV = null;
+}
+function pricePass(it){
+  if (pminV == null && pmaxV == null) return true;
+  var bp = lowPrice(it);
+  if (bp == null) return false;
+  if (pminV != null && bp < pminV) return false;
+  if (pmaxV != null && bp > pmaxV) return false;
+  return true;
+}
+/* 价格类型（2026-10-10 用户定稿，同 exe 版）：按卡片实际有哪几个价精确归型
+   （有 = 真数字且 >0——表里有含税价填 0 的行，按 0 归型会错进组合） */
+function ptypeOf(it){
+  /* 「送」= 清理价写「送」（白送），算有价（同 exe 版 2026-10-10） */
+  var pt = isNum(it.pt) && it.pt > 0,
+      lz = (isNum(it.lpz) && it.lpz > 0) || it.lpz === '送',
+      sj = (isNum(it.spz) && it.spz > 0) || it.spz === '送';
+  if (pt && !lz && !sj) return 'tax';
+  if (pt &&  lz &&  sj) return 'tax_l_s';
+  if (pt &&  lz && !sj) return 'tax_l';
+  if (pt && !lz &&  sj) return 'tax_s';
+  if (!pt && lz && !sj) return 'l';
+  if (!pt && sj && !lz) return 's';
+  return '';
+}
+function pass(it){
+  if (curBrand && brandOf(it) !== curBrand) return false;
+  if (curCat && it._cg !== curCat) return false;
+  if (curKind === 'z'){        // 正品：k 里既无 l 也无 s（含美的系，非清理机）
+    if (it.k && (it.k.indexOf('l') >= 0 || it.k.indexOf('s') >= 0)) return false;
+  } else if (curKind && it.k.indexOf(curKind) < 0) return false;
+  if (curPtype && ptypeOf(it) !== curPtype) return false;
+  // 「只看有货」：优先用用友实时库存（2026-10 改版后唯一库存口径）；
+  // 还没拉取过实时数据时，退回公布版清理明细里的「可用量 / 现存量」列，免得筛出空列表
+  if (flagStock){
+    var _lv = stockOf(it.mo, nameOf(it), it.code);
+    if (_lv){
+      if (!((_lv.a || 0) > 0 || (_lv.q || 0) > 0)) return false;
+    } else {
+      var _gp = isNum(it.lav) ? it.lav : 0;
+      var _sp = isNum(it.sav) ? it.sav : 0;
+      if (!(_gp > 0) && !(_sp > 0)) return false;
+    }
+  }
+  // 「只看能发外区」（同 exe 版 2026-10-10 晚修正）：natk=1/2、发货写「全国」、可发全国加运费100 族都算
+  if (flagSend && !canSendNationwide(it)) return false;
+  if (hideMarked && MARKED[it.c]) return false;
+  if (flagPub && !MARKED[it.c]) return false;   // 只看已发布（跟 hide 互斥）
+  if (SUBVIEW && !SUBVIEW.set[it.c]) return false;   // 只看某子用户发布的
+  return pricePass(it);
+}
+
+/* ================= 检索 ================= */
+/* 2026-10-10 用户定稿（同 exe 版）：不再设「前 500 条」上限——渲染是分批的 */
+function search(qRaw){
+  var q = norm(qRaw);
+  if (!q) return null;
+  var qc = coreOf(qRaw), qc2 = coreOf2(qRaw);
+  var qCJK = /[\u4e00-\u9fff]/.test(q);
+  var hit = [], i, it, sc, ix;
+  for (i = 0; i < ALL.length; i++){
+    it = ALL[i];
+    if (!pass(it)) continue;
+    sc = 0; ix = -1;
+    if (it._n === q) sc = 6;
+    else if (qc && it.c === qc) sc = 5;
+    else if (qc2 && it._c2 === qc2) sc = 4;
+    else if (qc && it.c.indexOf(qc) === 0) sc = 3;
+    else if (qc && it.c.indexOf(qc) > 0) sc = 2;
+    else if (qc2 && it._c2 && it._c2.indexOf(qc2) === 0) sc = 2;
+    else if (it._n.indexOf(q) >= 0) sc = 1;
+    else if (it._h.indexOf(q) >= 0){ sc = 1; ix = it._h.indexOf(q); }
+    if (sc > 0) hit.push({ sc: sc, it: it, ix: ix });
+  }
+  hit.sort(function(a,b){
+    if (b.sc !== a.sc) return b.sc - a.sc;
+    if (qCJK && a.ix !== b.ix) return a.ix - b.ix;
+    return a.it.c.length - b.it.c.length || (a.it._n < b.it._n ? -1 : a.it._n > b.it._n ? 1 : 0);
+  });
+  return hit;
+}
+/* 三无卡片（2026-10-10 用户定稿，同 exe 版）：没库存 + 三个价一个都没有 → 浏览不显示；
+   搜索不碰、已发布的永不隐藏 */
+function isBlankCard(it){
+  if (it._md || extStockFree(it)) return false;
+  if (MARKED[it.c]) return false;
+  if (SUBVIEW && SUBVIEW.set && SUBVIEW.set[it.c]) return false;
+  var live = stockOf(it.mo, nameOf(it), it.code);
+  if (live && ((live.a || 0) > 0 || (live.q || 0) > 0)) return false;
+  if (!(STOCKDATA && STOCKDATA.stock && Object.keys(STOCKDATA.stock).length)){
+    var _gp = isNum(it.lav) ? it.lav : 0, _sp = isNum(it.sav) ? it.sav : 0;
+    if (_gp > 0 || _sp > 0) return false;
+  }
+  if (ptypeOf(it)) return false;   // 三个价一个都没有（0 元不算，同价格类型口径）
+  return true;
+}
+function allFiltered(){
+  var hit = [], i;
+  for (i = 0; i < ALL.length; i++){
+    var it = ALL[i];
+    /* 「全部」浏览模式（点了品牌/品类/方式的「全部」）：一张不藏、条数不设上限（同 exe 版） */
+    if (pass(it) && (curBrowseAll || !isBlankCard(it))) hit.push({ sc: 0, it: it, ix: -1 });
+  }
+  hit.sort(function(a,b){ return a.it.c.length - b.it.c.length || (a.it._n < b.it._n ? -1 : a.it._n > b.it._n ? 1 : 0); });
+  return hit;
+}
+
+/* ================= 渲染 ================= */
+var listEl = document.getElementById('list');
+var moreEl = document.getElementById('more');
+var hintEl = document.getElementById('hint');
+var chipsEl = document.getElementById('chips');
+var catchipsEl = document.getElementById('catchips');
+var toolsEl = document.getElementById('tools');
+var input = document.getElementById('q');
+var clrBtn = document.getElementById('clr');
+var pminEl = document.getElementById('pmin');
+var pmaxEl = document.getElementById('pmax');
+var pclearBtn = document.getElementById('pclear');
+var cur = [], shown = 0, BATCH = 40;
+
+function renderBatch(){
+  var n = Math.min(shown + BATCH, cur.length), html = '';
+  for (var i = shown; i < n; i++) html += renderItem(cur[i].it);
+  if (html) listEl.insertAdjacentHTML('beforeend', html);
+  shown = n;
+  if (shown < cur.length){ moreEl.hidden = false; moreEl.textContent = '向下滚动加载更多（已显示 ' + shown + ' / ' + cur.length + '）'; }
+  else moreEl.hidden = true;
+  Array.prototype.forEach.call(listEl.querySelectorAll('.calc'), function(box){
+    if (box.querySelector('input').value) calcUpdate(box);
+  });
+}
+function emptyHTML(q){
+  var tips = ['BCD-501WGHTD14W9U1','冰箱','洗衣机','卡萨帝','KFR-35GW'];
+  return '<div class="empty">'
+    + '<svg width="42" height="42" viewBox="0 0 24 24" fill="none">'
+    + '<circle cx="11" cy="11" r="7" stroke="#98a2b3" stroke-width="1.6"/>'
+    + '<path d="M16.2 16.2L21 21" stroke="#98a2b3" stroke-width="1.6" stroke-linecap="round"/></svg>'
+    + '<h3>没找到「' + esc(q) + '」</h3>'
+    + '<p>可以搜型号（可用片段），也可以搜品类（冰箱 / 洗衣机 / 热水器 …），或点上方标签：<br>'
+    + tips.map(function(t){ return '<code data-fill="' + esc(t) + '">' + esc(t) + '</code>'; }).join(' ')
+    + '</p></div>';
+}
+/* 还没搜索时的空状态：不铺卡片，只给入口提示 */
+function idleHTML(){
+  var code = function(t){ return '<code data-fill="' + esc(t) + '">' + esc(t) + '</code>'; };
+  var nc = 0, np = 0;
+  ALL.forEach(function(it){ if (it.k) nc++; else np++; });
+  return '<div class="empty idle">'
+    + '<svg width="46" height="46" viewBox="0 0 24 24" fill="none">'
+    + '<circle cx="11" cy="11" r="7" stroke="#98a2b3" stroke-width="1.5"/>'
+    + '<path d="M16.2 16.2L21 21" stroke="#98a2b3" stroke-width="1.5" stroke-linecap="round"/></svg>'
+    + '<h3>输入型号开始查</h3>'
+    + '<p>敲型号片段 ' + code('BCD-501WGHTD14W9U1') + code('KFR-35GW') + code('MR-497WSPEA') + '，<br>'
+    + '或直接搜品类 ' + code('冰箱') + code('洗衣机') + code('热水器') + '，也可以点上面的品牌 / 品类标签。</p>'
+    + '<p class="dim">库里有 <b>' + ALL.length + '</b> 个型号'
+    + (np ? ' · 全新机 <b>' + np + '</b> 个' : '')
+    + (nc ? ' · 清理（滞销/样机）<b>' + nc + '</b> 个' : '')
+    + '</p></div>';
+}
+function priceHint(){
+  var a = parseFloat(pminEl.value), b = parseFloat(pmaxEl.value);
+  if (isFinite(a) && isFinite(b)) return '清理价 ¥' + a + ' ~ ¥' + b;
+  if (isFinite(a)) return '清理价 ≥ ¥' + a;
+  if (isFinite(b)) return '清理价 ≤ ¥' + b;
+  return '';
+}
+
+function run(){
+  var q = input.value.trim();
+  clrBtn.hidden = !q;
+  readPrice();
+  listEl.innerHTML = '';
+  moreEl.hidden = true;
+  shown = 0;
+  var hasFilter = !!(curBrand || curCat || curKind || curPtype || curBrowseAll || flagStock || flagSend || flagPub || pminV != null || pmaxV != null || SUBVIEW);
+  // 空搜索框 + 没点任何筛选 = 什么都不列。
+  // （上一版是「打开就铺全部」，用户反馈又慢又没用 —— 这是查找工具，不是浏览工具）
+  if (!q && !hasFilter){ cur = []; hintEl.innerHTML = ''; listEl.innerHTML = idleHTML(); return; }
+  var res = q ? (search(q) || []) : allFiltered();
+  cur = res;
+  if (!res.length){ hintEl.innerHTML = '无匹配结果'; listEl.innerHTML = emptyHTML(q || '当前筛选'); return; }
+  var ph = priceHint(), bits;
+  if (q){
+    var exact = 0, catm = 0;
+    for (var i = 0; i < res.length; i++){
+      if (res[i].sc >= 5) exact++;
+      if (res[i].sc === 1) catm++;
+    }
+    bits = '找到 <b>' + res.length + '</b> 条'
+      + (exact ? '（精确型号 <b>' + exact + '</b> 条）' : (catm === res.length ? '（按品类/名称匹配）' : '（模糊匹配）'));
+  } else {
+    bits = '筛选到 <b>' + res.length + '</b> 条';
+  }
+  hintEl.innerHTML = (SUBVIEW ? '<b>看「' + esc(SUBVIEW.disp || SUBVIEW.u) + '」的发布（' + Object.keys(SUBVIEW.set).length + ' 个型号）</b>'
+                    + '<a href="javascript:void 0" id="subexit" title="退出查看" style="display:inline-block;margin-left:8px;padding:1px 9px;border-radius:9px;font-size:12px;cursor:pointer;background:#eef1f6;color:#475467;">退出</a> <span class="dot"></span> ' : '')
+    + bits
+    + (ph ? ' <span class="dot"></span> ' + esc(ph) : '');
+  renderBatch();
+}
+
+/* ================= 事件 ================= */
+input.addEventListener('input', run);
+input.addEventListener('keydown', function(e){ if (e.key === 'Escape'){ input.value = ''; run(); } });
+clrBtn.addEventListener('click', function(){ input.value = ''; input.focus(); run(); });
+
+chipsEl.addEventListener('click', function(e){
+  var b = e.target.closest('.chip');
+  if (!b) return;
+  if (b.dataset.more){ toggleMore(chipsEl, b); return; }   // 「更多 ▾」只是展开，不筛选
+  curBrand = b.dataset.brand || '';
+  curBrowseAll = !curBrand;                // 点「全部」= 浏览全部
+  Array.prototype.forEach.call(chipsEl.querySelectorAll('.chip[data-brand]'), function(c){ c.classList.toggle('on', c === b); });
+  run();
+});
+catchipsEl.addEventListener('click', function(e){
+  var b = e.target.closest('.chip');
+  if (!b) return;
+  if (b.dataset.more){ toggleMore(catchipsEl, b); return; }
+  curCat = b.dataset.cat || '';
+  curBrowseAll = !curCat;                  // 点「全部」= 浏览全部
+  Array.prototype.forEach.call(catchipsEl.querySelectorAll('.chip[data-cat]'), function(c){ c.classList.toggle('on', c === b); });
+  run();
+});
+toolsEl.addEventListener('click', function(e){
+  var b = e.target.closest('.chip');
+  if (!b) return;
+  if (b.dataset.kind != null && b.dataset.flag == null){
+    curKind = b.dataset.kind || '';
+    curBrowseAll = !curKind;             // 点「全部」= 浏览全部
+    Array.prototype.forEach.call(toolsEl.querySelectorAll('.chip[data-kind]'), function(c){ c.classList.toggle('on', c === b); });
+  } else if (b.dataset.pt != null){
+    /* 价格类型：单选，再点同一个取消 */
+    curPtype = (curPtype === b.dataset.pt) ? '' : b.dataset.pt;
+    Array.prototype.forEach.call(toolsEl.querySelectorAll('.chip[data-pt]'), function(c){
+      c.classList.toggle('on', curPtype !== '' && c.dataset.pt === curPtype);
+    });
+  } else if (b.dataset.flag === 'stock'){
+    flagStock = !flagStock; b.classList.toggle('on', flagStock);
+  } else if (b.dataset.flag === 'send'){
+    flagSend = !flagSend; b.classList.toggle('on', flagSend);
+  } else if (b.dataset.flag === 'hide'){
+    hideMarked = !hideMarked;
+    if (hideMarked){ flagPub = false; var _pb = toolsEl.querySelector('.chip[data-flag="pub"]'); if (_pb) _pb.classList.remove('on'); }
+    b.classList.toggle('on', hideMarked);
+    try { localStorage.setItem(HIDE_KEY, hideMarked ? '1' : '0'); } catch(e){}
+  } else if (b.dataset.flag === 'pub'){
+    flagPub = !flagPub;
+    if (flagPub){
+      hideMarked = false;
+      var _hb = toolsEl.querySelector('.chip[data-flag="hide"]'); if (_hb) _hb.classList.remove('on');
+      try { localStorage.setItem(HIDE_KEY, '0'); } catch(e){}
+    }
+    b.classList.toggle('on', flagPub);
+  }
+  run();
+});
+
+/* 点「标记已发布」→ 先问是正品还是样机（这个信息用于库存提醒：哪种没货了要下架） */
+function openPickKind(k){
+  var old = document.getElementById('kindmask'); if (old) old.remove();
+  var m = document.createElement('div'); m.id = 'kindmask';
+  m.style.cssText = 'position:fixed;inset:0;background:rgba(16,24,40,.35);z-index:60;display:flex;align-items:center;justify-content:center';
+  m.innerHTML = '<div style="background:#fff;border-radius:12px;padding:18px 20px;box-shadow:var(--shadow);font-size:14px">'
+    + '<div style="font-weight:700;margin-bottom:12px">「' + esc(k) + '」发布出去的是哪种？</div>'
+    + '<div style="display:flex;gap:10px;flex-wrap:wrap">'
+    + '<button class="achip" data-kk="l" style="background:#eaf1ff;border-color:#c6d8ff">正品（全新未拆）</button>'
+    + '<button class="achip" data-kk="s" style="background:#fdf3e3;border-color:#f3ddb0">样机</button>'
+    + '<button class="achip" data-kk="x">取消</button>'
+    + '</div></div>';
+  document.body.appendChild(m);
+  m.addEventListener('click', function(e){
+    var b = e.target.closest ? e.target.closest('[data-kk]') : null;
+    if (!b) { if (e.target === m) m.remove(); return; }
+    if (b.getAttribute('data-kk') === 'x'){ m.remove(); return; }
+    MARKED[k] = { t: Date.now(), k: b.getAttribute('data-kk') };
+    saveMarks();
+    pubPush(k, true);
+    m.remove();
+    run();
+  });
+}
+function kindLabel(v){ return v && v.k === 's' ? '样机' : '正品'; }
+
+listEl.addEventListener('click', function(e){
+  var mb = e.target.closest('[data-mark]');
+  if (mb){
+    var k = mb.dataset.mark;
+    if (MARKED[k]){
+      delete MARKED[k]; saveMarks();
+      pubPush(k, false);
+      var card = mb.closest('.card');
+      if (card){
+        card.classList.toggle('marked', false);
+        var pub = card.querySelector('.pub');
+        if (pub){ pub.hidden = true; pub.textContent = '已发布'; }
+        mb.textContent = '标记已发布';
+      }
+    } else {
+      openPickKind(k);                     // 先问发布的是正品还是样机（库存提醒要用）
+    }
+    return;
+  }
+  var ai = e.target.closest('[data-addimg]');
+  if (ai){ e.preventDefault(); pickImage(ai.dataset.addimg); return; }
+  var di = e.target.closest('[data-delimg]');
+  if (di){
+    var dk = di.dataset.delimg;
+    if (MYIMGS[dk] && confirm('删掉你给 ' + dk + ' 补的这张图？（所有人都会看不到）')){
+      delete MYIMGS[dk]; saveMyImgs();
+      if (AUTH && AUTH.token) authFetch('/myimg', { method: 'DELETE', headers: { 'Content-Type': 'application/json' },
+                                                    body: JSON.stringify({ c: dk }) }, true);
+      run();
+    }
+    return;
+  }
+  var c = e.target.closest('[data-copy]');
+  if (c){ var item = UID[+c.dataset.copy]; if (item) doCopy(copyText(item), c); return; }
+  var f = e.target.closest('[data-fill]');
+  if (f){ input.value = f.dataset.fill; input.focus(); run(); }
+});
+
+listEl.addEventListener('input', function(e){
+  var box = e.target.closest ? e.target.closest('.calc') : null;
+  if (!box) return;
+  calcUpdate(box);
+  var k = box.dataset.key;
+  if (!k) return;
+  var v = parseFloat(e.target.value);
+  if (isFinite(v) && v > 0) PRICES[k] = v; else delete PRICES[k];
+  savePrices();
+});
+listEl.addEventListener('change', function(e){
+  var sel = e.target.closest ? e.target.closest('.costsel') : null;
+  if (!sel) return;
+  var box = sel.closest('.calc');
+  if (box) calcUpdate(box);
+});
+
+[pminEl, pmaxEl].forEach(function(el){
+  el.addEventListener('input', function(){ pclearBtn.hidden = !(isFinite(parseFloat(pminEl.value)) || isFinite(parseFloat(pmaxEl.value))); run(); });
+  el.addEventListener('keydown', function(e){ if (e.key === 'Escape'){ el.value = ''; pclearBtn.hidden = true; run(); } });
+});
+pclearBtn.addEventListener('click', function(){ pminEl.value = ''; pmaxEl.value = ''; pclearBtn.hidden = true; run(); });
+
+document.getElementById('expimg').addEventListener('click', exportMyImgs);
+document.getElementById('impimg').addEventListener('click', importMyImgs);
+
+/* ================= 一键更新（跑在软件自带窗口里 / 走本地服务时才出现） ================= */
+(function(){
+  if (location.protocol !== 'http:') return;
+  var bar   = document.getElementById('updbar');
+  var btn   = document.getElementById('updbtn');
+  var stk   = document.getElementById('stkbtn');
+  var msg   = document.getElementById('updmsg');
+  bar.hidden = false;
+
+  function busy(on, label){
+    btn.disabled = on; stk.disabled = on;
+    btn.textContent = on ? (label || '正在更新…') : '↻ 从金山文档更新数据';
+    stk.textContent = on ? (label || '正在更新…') : '⟳ 更新实时库存';
+  }
+  function reset(){ busy(false); }
+
+  function poll(){
+    fetch('/api/state', { cache: 'no-store' }).then(function(r){ return r.json(); }).then(function(s){
+      if (s.status === 'running'){
+        msg.innerHTML = '<span class="spin"></span>' + esc(s.msg || '正在更新…');
+        busy(true, '正在更新…'); setTimeout(poll, 1200);
+      } else if (s.status === 'login'){
+        msg.innerHTML = '<span class="spin"></span>' + esc(s.msg || '等待扫码登录…');
+        busy(true, '等待扫码…'); setTimeout(poll, 1500);
+      } else if (s.status === 'done'){
+        msg.innerHTML = '✅ 更新完成，正在刷新…';
+        setTimeout(function(){ location.reload(); }, 700);
+      } else if (s.status === 'error'){
+        msg.innerHTML = '❌ 更新失败：' + esc(s.msg || '');
+        reset();
+      } else {
+        reset();
+      }
+    }).catch(function(){ setTimeout(poll, 1500); });
+  }
+
+  btn.addEventListener('click', function(){
+    if (btn.disabled) return;
+    busy(true, '正在更新…');
+    msg.innerHTML = '<span class="spin"></span>正在连接金山文档…';
+    fetch('/api/update', { cache: 'no-store' }).then(function(r){ return r.json(); }).then(function(r){
+      if (!r.ok){ msg.textContent = '更新失败：' + (r.msg || ''); reset(); return; }
+      poll();
+    }).catch(function(e){ msg.textContent = '请求失败：' + e; reset(); });
+  });
+
+  stk.addEventListener('click', function(){
+    if (stk.disabled) return;
+    busy(true, '正在更新库存…');
+    var isAdmin = AUTH && AUTH.role === 'admin';
+    msg.innerHTML = '<span class="spin"></span>' + (isAdmin
+      ? '正在连接用友 YonSuite…（拉完自动共享给所有子账号；如需登录会先尝试自动登录）'
+      : '正在从云端同步库存（管理号共享的用友实时数据）…');
+    fetch('/api/stock', { method: 'POST', cache: 'no-store' }).then(function(r){ return r.json(); }).then(function(r){
+      if (!r.ok){ msg.textContent = '更新失败：' + (r.msg || ''); reset(); return; }
+      poll();
+    }).catch(function(e){ msg.textContent = '请求失败：' + e; reset(); });
+  });
+
+  /* ---- 软件自更新：查新版 → 一键下载静默覆盖安装（2026-10-08） ---- */
+  (function(){
+    var au = document.getElementById('appupd');
+    if (!au) return;
+    au.addEventListener('click', function(){
+      if (au.disabled) return;
+      au.disabled = true; au.textContent = '检查中…';
+      msg.textContent = '正在检查新版本…';
+      fetch('/api/appcheck', { cache: 'no-store' }).then(function(r){ return r.json(); }).then(function(r){
+        if (!r.ok){ msg.textContent = '检查失败：' + (r.msg || ''); au.disabled = false; au.textContent = '⬆ 软件更新'; return; }
+        if (!r.newer){
+          msg.textContent = '✓ 已经是最新版 v' + r.cur + '（云端最新 v' + r.latest + '）';
+          au.disabled = false; au.textContent = '⬆ 软件更新';
+          return;
+        }
+        msg.innerHTML = '发现新版本 <b>v' + esc(r.latest) + '</b>（当前 v' + esc(r.cur) + '），正在下载（'
+          + Math.round((r.size || 0) / 1048576) + ' MB，下载完自动安装）…';
+        au.textContent = '正在下载…';
+        fetch('/api/appinstall', { method: 'POST', cache: 'no-store' })
+          .then(function(r2){ return r2.json(); })
+          .then(function(r2){
+            if (!r2.ok){ msg.textContent = '更新失败：' + (r2.msg || ''); au.disabled = false; au.textContent = '⬆ 软件更新'; return; }
+            poll();     // 下载进度走 /api/state（running 状态的 msg 里有百分比），装完软件自动重启
+          })
+          .catch(function(e){ msg.textContent = '请求失败：' + e; au.disabled = false; au.textContent = '⬆ 软件更新'; });
+      }).catch(function(e){
+        msg.textContent = '检查失败：' + e;
+        au.disabled = false; au.textContent = '⬆ 软件更新';
+      });
+    });
+    // 启动时静默查一次：有新版就把按钮点亮成「⬆ 有新版本 v2.7.3」
+    fetch('/api/appcheck', { cache: 'no-store' }).then(function(r){ return r.json(); }).then(function(r){
+      if (r.ok && r.newer){ au.textContent = '⬆ 有新版本 v' + r.latest; au.classList.add('hot'); }
+    }).catch(function(){});
+  })();
+
+  fetch('/api/state', { cache: 'no-store' }).then(function(r){ return r.json(); }).then(function(s){
+    if (s.status === 'running' || s.status === 'login'){ busy(true); poll(); }
+  }).catch(function(){});
+
+  /* ---- 后台状态轮询（30 秒）----
+     ① 侧栏「价格 xx · 库存 xx」跟着最近一次更新时间走；
+     ② rev 变了（后台每小时自动更新成功）→ 静默重拉数据重渲染，界面无感跟上，不用重开软件。
+     保护：更新进行中不重拉；有输入框在打字就下轮再说。 */
+  var metaEl = document.getElementById('meta');
+  function applyState(s){
+    UPSTATE.price_at = s.price_at || '';
+    UPSTATE.stock_at = s.stock_at || '';
+    if (metaEl) metaEl.innerHTML = metaHTML();
+  }
+  function reloadAll(){
+    if (UPSTATE.fetching) return;
+    UPSTATE.fetching = true;
+    var pD = fetch(CFG.dataUrl || '/api/data', { cache: 'no-store' })
+      .then(function(r){ if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+    var pS = fetch('/api/stock', { cache: 'no-store' })
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .catch(function(){ return null; });
+    Promise.all([pD, pS]).then(function(a){
+      var d = a[0], s = a[1];
+      if (s && s.stock && Object.keys(s.stock).length) STOCKDATA = s;
+      start(d);
+    }).catch(function(){}).then(function(){ UPSTATE.fetching = false; });
+  }
+  setInterval(function(){
+    if (UPSTATE.fetching) return;
+    fetch('/api/state', { cache: 'no-store' }).then(function(r){ return r.json(); }).then(function(s){
+      applyState(s);
+      if (s.status === 'running' || s.status === 'login') return;
+      if (UPSTATE.rev === null){ UPSTATE.rev = s.rev; return; }   // 首轮只记基线
+      if (s.rev !== UPSTATE.rev){
+        var f = document.activeElement;
+        if (f && f.tagName === 'INPUT') return;                    // 正在打字，下轮再说
+        UPSTATE.rev = s.rev;
+        reloadAll();
+      }
+    }).catch(function(){});
+  }, 30000);
+})();
+
+/* ESC 关掉当前弹着的小窗（账号管理 / 我的账号 / 发布记录 / 正品·样机选择）；没有弹窗时不动。
+   Ctrl+W 收进托盘：WinForms 层的 KeyPreview 拦不到 WebView2 里的按键（键盘消息直达 Chromium 子窗口），
+   所以必须在页面里监听，经 pywebview js_api 调 Python 的 hide_main()（exe 版才挂了这个桥）。 */
+document.addEventListener('keydown', function(e){
+  if (e.key === 'Escape'){
+    var mk = document.getElementById('kindmask');
+    if (mk){ mk.remove(); return; }
+    var adm = document.getElementById('adminmask');
+    if (adm){ adm.remove(); }
+    return;
+  }
+  if (e.ctrlKey && !e.shiftKey && !e.altKey && (e.key === 'w' || e.key === 'W')){
+    e.preventDefault();
+    try { if (window.pywebview && window.pywebview.api) window.pywebview.api.hide_main(); } catch(err){}
+  }
+});
+
+if (window.IntersectionObserver){
+  var _moreIO = new IntersectionObserver(function(es){
+    for (var _mi = 0; _mi < es.length; _mi++){
+      if (es[_mi].isIntersecting && !moreEl.hidden) renderBatch();
+    }
+  }, { rootMargin: '320px' });
+  _moreIO.observe(moreEl);
+}
+window.addEventListener('scroll', function(){
+  if (moreEl.hidden) return;
+  if (window.innerHeight + window.scrollY > document.body.offsetHeight - 320) renderBatch();
+}, { passive: true });
+moreEl.addEventListener('click', function(){ if (!moreEl.hidden) renderBatch(); });
+moreEl.style.cursor = 'pointer';
+moreEl.title = '点击加载更多';
+
+/* 吸顶偏移（2026-10-10 晚同 exe 版）：筛选结果条钉在方式/价格类型行正下方——
+   tools 这行会折行高度不定，用实际 offsetHeight 设 top，窗口缩放跟着重算 */
+(function(){
+  var _t = document.getElementById('tools'), _h = document.getElementById('hint');
+  if (!_t || !_h) return;
+  function _sh(){ _h.style.top = _t.offsetHeight + 'px'; }
+  _sh();
+  window.addEventListener('resize', _sh);
+})();
+
+/* ================= 初始化（数据到位后才跑） ================= */
+
+/* 一行 chip（品牌 / 品类）。项目多了就只留前 cap 个，其余点「更多」展开 ——
+   美的并进来后品类会更多，不收起来整条筛选栏就糊成一片了。 */
+function chipRow(label, attr, items, cap){
+  var html = '<span class="lbl">' + label + '</span>'
+           + '<button class="chip on" data-' + attr + '="">全部</button>';
+  items.forEach(function(x, i){
+    var over = i >= cap;
+    html += '<button class="chip' + (over ? ' extra' : '') + '" data-' + attr + '="' + esc(x.k) + '"'
+          + (over ? ' hidden' : '') + '>' + esc(x.k) + '<i>' + x.n + '</i></button>';
+  });
+  if (items.length > cap){
+    html += '<button class="chip mini" data-more="' + attr + '">更多 ' + (items.length - cap) + ' ▾</button>';
+  }
+  return html;
+}
+function toggleMore(box, btn){
+  var extra = box.querySelectorAll('.chip.extra');
+  if (!extra.length) return;
+  var open = extra[0].hidden;
+  Array.prototype.forEach.call(extra, function(c){ c.hidden = !open; });
+  btn.textContent = open ? '收起 ▴' : ('更多 ' + extra.length + ' ▾');
+}
+
+/* 侧栏底部一行：exe 版显示最近一次价格/库存更新时间（后台静默更新后自动跟着变）；
+   单文件公布版没有本地服务，显示数据构建时间。 */
+function metaHTML(){
+  var n = ALL.length.toLocaleString('zh-CN');
+  if (location.protocol === 'http:' && (UPSTATE.price_at || UPSTATE.stock_at)){
+    var t = '型号 <b>' + n + '</b> 个';
+    if (UPSTATE.price_at) t += ' · 价格 <b>' + esc(UPSTATE.price_at) + '</b>';
+    if (UPSTATE.stock_at) t += ' · 库存 <b>' + esc(UPSTATE.stock_at) + '</b>';
+    return t;
+  }
+  return '型号 <b>' + n + '</b> 个 · 数据 <b>' + esc(META.built || '') + '</b>';
+}
+function initUI(){
+  /* 无感重载会重跑 initUI：chips 重画前记住当前选中，重画后恢复（后台刷数据不能把筛选归零） */
+  function snapOn(el, attr){
+    var out = [];
+    Array.prototype.forEach.call(el.querySelectorAll('.chip.on'), function(c){
+      out.push(c.getAttribute(attr));
+    });
+    return out;
+  }
+  var keepB = snapOn(chipsEl, 'data-brand'), keepC = snapOn(catchipsEl, 'data-cat');
+  var keepT = [];
+  Array.prototype.forEach.call(toolsEl.querySelectorAll('.chip.on'), function(c){
+    keepT.push([c.getAttribute('data-kind'), c.getAttribute('data-flag')]);
+  });
+
+  document.getElementById('meta').innerHTML = metaHTML();
+
+  chipsEl.innerHTML    = chipRow('品牌', 'brand', BRANDS, 999);   // 用户要求品牌全部展示不收起
+  catchipsEl.innerHTML = chipRow('品类', 'cat',   CATS,   9);
+  Array.prototype.forEach.call(chipsEl.querySelectorAll('.chip'), function(c){
+    if (keepB.indexOf(c.getAttribute('data-brand')) >= 0) c.classList.add('on');
+  });
+  Array.prototype.forEach.call(catchipsEl.querySelectorAll('.chip'), function(c){
+    if (keepC.indexOf(c.getAttribute('data-cat')) >= 0) c.classList.add('on');
+  });
+  (function(){
+    /* 胶囊上的数量和列表同口径：剔除三无隐藏卡（2026-10-10 同 exe 版修正） */
+    var nl = 0, ns = 0, nz = 0;
+    ALL.forEach(function(it){
+      var blank = isBlankCard(it);
+      if (it.k.indexOf('l') >= 0){ if (!blank) nl++; }
+      if (it.k.indexOf('s') >= 0){ if (!blank) ns++; }
+      if (!(it.k && (it.k.indexOf('l') >= 0 || it.k.indexOf('s') >= 0)) && !blank) nz++;
+    });
+    document.getElementById('kc-l').textContent = nl;
+    document.getElementById('kc-s').textContent = ns;
+    var kzc = document.getElementById('kc-z');
+    if (kzc) kzc.textContent = nz;
+    toolsEl.querySelector('.chip[data-kind=""]').classList.add('on');
+    var hb = toolsEl.querySelector('.chip[data-flag="hide"]');
+    if (hideMarked) hb.classList.add('on');
+    var pb = toolsEl.querySelector('.chip[data-flag="pub"]');
+    if (pb && flagPub) pb.classList.add('on');
+    /* 恢复「方式」区选中（无感重载场景）：先清默认再按快照加回 */
+    if (keepT.length){
+      Array.prototype.forEach.call(toolsEl.querySelectorAll('.chip'), function(c){ c.classList.remove('on'); });
+      Array.prototype.forEach.call(toolsEl.querySelectorAll('.chip'), function(c){
+        for (var i = 0; i < keepT.length; i++){
+          if (c.getAttribute('data-kind') === keepT[i][0] && c.getAttribute('data-flag') === keepT[i][1]) c.classList.add('on');
+        }
+      });
+    }
+  })();
+
+  /* footer 数据源说明块已按要求去掉（2026-10 六次改版）；型号数/数据时间在侧栏底部 */
+  document.getElementById('foot').innerHTML = '';
+
+  var boot = document.getElementById('boot');
+  if (boot) boot.hidden = true;
+  input.focus();
+  run();
+}
+
+/* 库存提醒：每次拿到实时库存就核对一遍所有已发布型号——
+   正品发布看「非样机/非次品」仓的可用量，样机发布看样机仓；为 0 就提醒下架 */
+function pubStockWarn(){
+  var box = document.getElementById('pubwarn');
+  if (!box) return;
+  if (!STOCKDATA || !STOCKDATA.stock || !Object.keys(STOCKDATA.stock).length){ box.hidden = true; return; }
+  var lost = [];
+  Object.keys(MARKED).forEach(function(c){
+    var m = MARKED[c]; if (!m) return;
+    var kind = m.k || 'l';
+    var _it = null;                                       // 用型号查库存，别用记录键（变体码查不到）
+    for (var _i = 0; _i < ALL.length; _i++){ if (ALL[_i].c === c){ _it = ALL[_i]; break; } }
+    var st = stockOf((_it && _it.mo) || c, _it ? nameOf(_it) : '', _it ? _it.code : '');
+    if (!st){ lost.push(c + '（库存里查不到）'); return; }
+    var good = 0, samp = 0;
+    Object.keys(st.wt || {}).forEach(function(t){
+      var n = st.wt[t] || 0;
+      if (t.indexOf('样机') >= 0) samp += n;
+      else if (t.indexOf('次品') >= 0){ /* 次品仓不算可售 */ }
+      else good += n;
+    });
+    var left = (kind === 's') ? samp : good;
+    if (left <= 0) lost.push(c + '（' + (kind === 's' ? '样机' : '正品') + '）');
+  });
+  if (!lost.length){ box.hidden = true; box.innerHTML = ''; return; }
+  box.hidden = false;
+  box.innerHTML = '⚠ 这些已发布的型号已经没库存了，记得下架：<b>' + lost.map(esc).join('、') + '</b>'
+    + '<a id="pubwarnx">知道了</a>';
+  var x = box.querySelector('#pubwarnx');
+  if (x) x.onclick = function(){ box.hidden = true; };
+}
+/* 数据到位 → 建索引 → 起界面 */
+function start(d){
+  META = (d && d.meta) || {};
+  ALL  = (d && d.rows) || [];
+  IMGS = (d && d.imgs) || {};
+  WEB  = (d && d.web) || null;
+  IMGHAS = null;
+  var keys = (d && d.imgkeys) || null;
+  if (keys){
+    IMGHAS = {};
+    for (var i = 0; i < keys.length; i++) IMGHAS[keys[i]] = 1;
+  }
+  try { buildIndex(); }
+  catch(e){
+    document.getElementById('list').innerHTML =
+      '<div class="empty"><h3>数据解析出错</h3><p>' + esc(String((e && e.message) || e)) + '</p></div>';
+    return;
+  }
+  initUI();
+  pubStockWarn();                      // 库存到了就核对一遍已发布的（哪种没货提醒下架）
+}
+
+/* 调试/自动化验证挂钩（只读函数引用，无副作用）：CDP 验证脚本从 window.__ML 取主脚本内部状态 */
+window.__ML = {
+  get ALL(){ return ALL; },
+  get WEB(){ return WEB; },
+  get MARKED(){ return MARKED; },
+  get SUBVIEW(){ return SUBVIEW; },
+  get UPSTATE(){ return UPSTATE; },
+  get hideMarked(){ return hideMarked; },
+  get flagSend(){ return flagSend; },
+  get flagStock(){ return flagStock; },
+  get flagPub(){ return flagPub; },
+  get curKind(){ return curKind; },
+  pass: pass,
+  costOptions: costOptions,
+  run: run
+};
+ensureAuth().then(function(){
+if (DATA){
+  start(DATA);                      // 离线单文件版：数据本来就烤在页面里
+} else {
+  /* exe 版：页面秒开，数据随后到（实时库存一起取，接口在本地，秒回） */
+  var pData = fetch(CFG.dataUrl || '/api/data', { cache: 'no-store' })
+    .then(function(r){ if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+  var pStock = fetch('/api/stock', { cache: 'no-store' })
+    .then(function(r){ return r.ok ? r.json() : null; })
+    .catch(function(){ return null; });
+  pData.then(function(d){
+    return pStock.then(function(s){
+      if (s && s.stock && Object.keys(s.stock).length) STOCKDATA = s;
+      start(d);
+    });
+  }).catch(function(e){
+    var el = document.getElementById('list');
+    if (el) el.innerHTML = '<div class="empty"><h3>数据没加载上来</h3><p>'
+      + esc(String((e && e.message) || e)) + '</p>'
+      + '<p>点菜单「数据 → 重新加载」，或者重启软件试试。</p></div>';
+  });
+}
+});
+})();
+</script>
+</body>
+</html>

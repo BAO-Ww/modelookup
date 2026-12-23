@@ -1,0 +1,21 @@
+# 打包 exe 需要的依赖（CI 与本机一致）
+# 窗口层：pywebview 在 Windows 上走 WebView2，需要 pythonnet（会带上 clr_loader / cffi）
+pywebview==6.2.1
+pythonnet==3.2.0
+# 解析金山文档导出的 xlsx
+openpyxl==3.1.5
+# 打包
+pyinstaller==6.22.2
+# Pillow：make_icon.py 生成 icon.ico + copywriter 促销首图合成（2026-10-13 起 exe 里要带）
+Pillow>=11
+# websocket-client：xy_cdp 走 WebView2 CDP（快速进入自动点/菜单路由探测，2026-10-17）
+websocket-client>=1.8
+# PyMuPDF：说明书站 PDF 整本说明书解析（参数文本/内嵌图/尺寸页渲染，2026-11-23）
+PyMuPDF>=1.24
+# 扫描版说明书 OCR 挑尺寸页（2026-11-23 用户拍板打进 exe）：
+# rapidocr 自带中文 det/rec onnx 模型，onnxruntime 是推理后端，numpy 是它的硬依赖
+# 1.3.x 全系 Requires-Python<3.12（CI runner 3.13 无解，v3.0.89 构建失败实锤）；
+# 本机 3.13 实装 1.2.3 且尺寸 OCR 跑通（LES60H-AC5），故放宽到 >=1.2.3
+rapidocr_onnxruntime>=1.2.3
+onnxruntime>=1.20
+numpy>=1.26
