@@ -671,10 +671,6 @@ mark.hlm{background:#fff3bf;color:inherit;padding:0 1px;border-radius:3px}
         <button class="chip" id="extwall">图片墙</button>
         <button class="chip" id="extjobs">后台任务</button>
         <button class="chip" id="extdiag" data-exdiag="1" title="云端体检：数据新鲜度 + 抓取流水 + 健康分（只有管理号能看）">云端体检</button>
-        <!-- 2026-11-27 用户令「给我一个按键，清理缓存出的，全部重新出」：清全部文案缓存+
-             每型号缓存（手选图/主图/说明书/抓取归档图保留），然后所有型号 force=1 重出。
-             服务端 /api/kitflush 仅管理号；后台 jobman 跑，任务面板可取消。 -->
-        <button class="chip" id="kitflushbtn" title="清掉全部文案缓存和抓取缓存（手选图/主图/说明书/抓取图保留），然后所有型号全部重新出——仅管理号，耗时较长，中途任务面板可取消">清缓存重出</button>
         <!-- 2026-10-31 22:03 用户令：变更日志 / 嫌疑价 / 表格视图 三个功能下线（入口与快捷键一并撤） -->
         <button class="chip" id="extver">更新日志</button>
         <button class="chip" id="extwater">水印</button>
@@ -2363,7 +2359,6 @@ var PERM_DEFS = [
   ['xysj',        '闲鱼数据',          '入口与面板', '内嵌数据管家'],
   ['xyops',       '闲鱼链接',          '入口与面板', '编辑宝贝 / 查看宝贝'],
   ['xysoft',      '链接软件内打开',    '入口与面板', '勾上=闲鱼链接在软件里打开；不勾=浏览器打开'],
-  ['kitset',      '清缓存重出',        '入口与面板', '控制卡片「清缓存重出」按钮'],
   // 2026-11-26 用户令「把这两个也做成权限」：原来写死只渲染给管理号的两颗卡片按钮
   ['hjdb',        '号价对比',          '入口与面板', '卡片功能条「号价对比」——看所有闲鱼号各定的什么价、差多少'],
   ['natforce',    '定死发全国',        '入口与面板', '卡片功能条「📍定死发全国」——发往定死全国·100运费'],
@@ -3661,7 +3656,7 @@ function loadSubRec(){
     }
     fetchPubAll(false, function(j){ _pj = j; paintSubRec(j, _pal); })   // 后台刷到新数据 → 原地重画（发布数会更新）
       .then(function(j){ _pj = j; paintSubRec(j, _pal); })
-      .catch(function(){ sel.innerHTML = '<option value="">网络不通（开了代理请给 kdns.fr 设直连）</option>'; });
+      .catch(function(){ sel.innerHTML = '<option value="">网络不通（开了代理请给 auth.tingjiabaobao.de5.net 设直连）</option>'; });
     fetchAdminList().then(function(al){ _pal = al; if (_pj) paintSubRec(_pj, al); });
   } else {
     /* 2026-10-09 用户定稿：子账号不要下拉，点「我的发布」标题直接进入；
@@ -3678,7 +3673,7 @@ function loadSubRec(){
       }
       showSubRec('0');
     }).catch(function(){
-      if (lbl) lbl.textContent = '我的发布（网络不通，请给 kdns.fr 设直连）';
+      if (lbl) lbl.textContent = '我的发布（网络不通，请给 auth.tingjiabaobao.de5.net 设直连）';
     });
   }
 }
@@ -4655,7 +4650,6 @@ function renderItem(it){
     + '<span class="acts">'
     + (!svRO && (!SUBVIEW || SUBVIEW.u === '0' || svInfo) ? '<button class="markbtn" data-mark="' + esc(it.c) + '">' + ((marked || svInfo) ? '取消发布' : '标记已发布') + '</button>' : '')
     + (pok('calc') ? '<button class="copy" data-copy="' + it._uid + '">复制</button>' : '')
-    + (_adm && pok('kitset') ? '<button class="copy" data-kitflush="' + esc(it.c) + '" title="只清这台的抓取/文案缓存并全部重出（手选图/主图/说明书/抓取图保留，约1-3分钟，仅管理号）">清缓存重出</button>' : '')
     + '<button class="markbtn" data-manual="' + esc(it.c) + '" title="打开这台机器对应的海尔电子说明书（官方接口直查型号，失败退通用页）">说明书</button>'
     + '<button class="markbtn gw" data-gwview="' + esc(it.c) + '" title="打开这台机器对应的官网产品页（没记录就用必应搜型号）">官网</button>'
     + (_adm ? '<button class="uadd" data-uimgadd="' + esc(it.c) + '" title="传/换这台的样机实物照（所有人可见，有图时显示在官方图隔壁）">' + (UIMG[it.c] && UIMG[it.c].b ? '换样机图' : '＋样机图') + '</button>'
@@ -6821,33 +6815,6 @@ listEl.addEventListener('click', function(e){
     mn.disabled = true;
     return;
   }
-  var kf = e.target.closest('[data-kitflush]');
-  if (kf){
-    /* 2026-11-27 用户令「清缓存重出对应到我的生成型号」：每张卡一个，只清重出这一台 */
-    var km = kf.getAttribute('data-kitflush');
-    if (!confirm('清掉「' + km + '」的抓取/文案缓存并全部重出？\n（手选图/主图/说明书/抓取图保留，约1-3分钟）')) return;
-    kf.disabled = true; kf.textContent = '清缓存重出…';
-    fetch('/api/kitflush?model=' + encodeURIComponent(km), {method: 'POST'})
-      .then(function(r){ return r.json(); })
-      .then(function(j){
-        if (!j || !j.ok) throw new Error((j && j.msg) || '启动失败');
-        toastMsg('已开始清缓存重出：' + km);
-        pollJob('kitflush:' + km, function(res){
-          kf.disabled = false; kf.textContent = '清缓存重出';
-          toastMsg('清缓存重出完成：' + km + ((res && res.msg) ? '（' + res.msg + '）' : ''));
-        }, function(err){
-          kf.disabled = false; kf.textContent = '清缓存重出';
-          toastMsg('清缓存重出失败：' + err.message);
-        }, function(sec){
-          kf.textContent = '清缓存重出 ' + sec + 's';
-        });
-      })
-      .catch(function(e2){
-        kf.disabled = false; kf.textContent = '清缓存重出';
-        toastMsg('清缓存重出：' + e2.message);
-      });
-    return;
-  }
   var f = e.target.closest('[data-fill]');
   if (f){ input.value = f.dataset.fill; fitQ(); input.focus(); run(); }
 });
@@ -7200,7 +7167,7 @@ document.getElementById('impimg').addEventListener('click', importMyImgs);
     function say(html){ body.innerHTML = html; }
     function fail(html){
       say('❌ ' + html + '<br><span style="color:#98a2b3;font-size:12.5px">'
-        + '如果开着 Clash 等代理，请给 kdns.fr 加直连规则或切直连后重试</span>');
+        + '如果开着 Clash 等代理，请给 auth.tingjiabaobao.de5.net 加直连规则或切直连后重试</span>');
     }
     fetch('/api/appcheck', { cache: 'no-store' }).then(function(r){ return r.json(); }).then(function(r){
       if (!r.ok){ fail('检查失败：' + esc(r.msg || '')); return; }
@@ -9029,40 +8996,6 @@ function toastMsg(s){
     setTimeout(function(){ d.remove(); }, 1800);
   } catch (e) {}
 }
-
-/* 清缓存全部重出（2026-11-27 用户令「给我一个按键，清理缓存出的，全部重新出」）：
-   POST /api/kitflush（仅管理号）→ jobman 后台跑清缓存+全型号 force 重出，
-   轮询 /api/jobget?key=kitflush 刷按钮文案；中途左下「任务」面板可取消。 */
-(function(){
-  var b = document.getElementById('kitflushbtn');
-  if (!b) return;
-  function rst(){ b.disabled = false; b.textContent = '清缓存重出'; }
-  b.onclick = function(){
-    if (!confirm('清掉全部文案缓存和每型号缓存（手选图/主图/说明书/抓取图保留），然后所有型号全部重新出一遍？\n\n全部重出每个型号要几分钟，总耗时较长；中途可在「任务」面板取消。')) return;
-    b.disabled = true; b.textContent = '清缓存重出…';
-    fetch('/api/kitflush', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
-      .then(function(r){ return r.json(); })
-      .then(function(j){
-        if (!j || !j.ok){ toastMsg((j && j.msg) || '启动失败'); rst(); return; }
-        toastMsg('已开始：清缓存 → 全部重出（左下「任务」可看进度/取消）');
-        (function poll(){
-          fetch('/api/jobget?key=kitflush', { cache: 'no-store' })
-            .then(function(r){ return r.json(); })
-            .then(function(st){
-              if (st.phase === 'running'){
-                b.textContent = st.prog ? ('重出中…' + String(st.prog).slice(-18)) : '清缓存中…';
-                setTimeout(poll, 5000); return;
-              }
-              rst();
-              if (st.phase === 'done') toastMsg((st.res && st.res.msg) || '全部重出完成');
-              else if (st.phase === 'cancelled') toastMsg('清缓存重出已取消');
-              else if (st.phase === 'failed') toastMsg('重出失败：' + ((st.res && st.res.msg) || st.err || ''));
-            }).catch(function(){ setTimeout(poll, 5000); });
-        })();
-      })
-      .catch(function(e){ toastMsg('请求失败：' + e); rst(); });
-  };
-})();
 
 ensureAuth().then(function(){
 if (DATA){
