@@ -69,18 +69,10 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($v)) {
             if ("${{ github.ref }}" -like 'refs/tags/*') {
               $v = "${{ github.ref_name }}"
-            } elseif ("${{ github.event_name }}" -eq 'push' -and "${{ github.ref }}" -eq 'refs/heads/main') {
-              # 2026-10-12 用户定稿：push 到 main = 自动发版，版本号取最新 v* tag patch+1
-              $tags = gh api "repos/${{ github.repository }}/tags?per_page=30" | ConvertFrom-Json
-              $latest = $null
-              foreach ($t in $tags) { if ($t.name -match '^v[\d.]+$') { $latest = $t.name; break } }
-              if (-not $latest) { throw "仓库还没有 v* tag，首次请手动 --dispatch 指定版本" }
-              $parts = $latest.Substring(1).Split('.')
-              $parts[-1] = [string]([int]$parts[-1] + 1)
-              $v = "v" + ($parts -join '.')
-              Write-Host "push 自动发版：$latest → $v"
             } else {
-              $v = ""          # 其他分支 → 不发 Release
+              $v = ""          # 分支构建（含 main）→ 只验证编译+传 Artifact，不发 Release
+                               # 2026-12-26 用户令摘「推 main=自动发版」（2026-10-12 旧规）：
+                               # 真版全走 tag 四资产，幻影占号到此为止
             }
           }
           if (-not [string]::IsNullOrWhiteSpace($v) -and $v -notmatch '^v') { $v = "v$v" }
