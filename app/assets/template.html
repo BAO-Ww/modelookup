@@ -282,14 +282,6 @@ main{padding:22px 0 60px}
 }
 .chead:hover .kimgre{opacity:.9;pointer-events:auto}
 .kimgre:hover{opacity:1;background:#dde9ff}
-/* 样机图按钮 + 不建议上架按钮（2026-12-21）：管理号卡上入口，跟随 chead 流式排 */
-.uadd,.nmb{
-  font:600 11px/1 inherit;cursor:pointer;flex:none;align-self:center;
-  color:#5a6478;background:#f4f6fa;border:1px solid var(--line);border-radius:8px;padding:4px 8px;
-}
-.nmb{color:#b42318;background:#fdeceb;border-color:#f0b9b3}
-.uadd:hover{background:#e8edf5}
-.nmb:hover{background:#f9dcda}
 .chead-main{flex:1;min-width:200px}
 .moline{display:flex;align-items:flex-start;gap:10px;flex-wrap:wrap}
 .mo{
@@ -671,6 +663,10 @@ mark.hlm{background:#fff3bf;color:inherit;padding:0 1px;border-radius:3px}
         <button class="chip" id="extwall">图片墙</button>
         <button class="chip" id="extjobs">后台任务</button>
         <button class="chip" id="extdiag" data-exdiag="1" title="云端体检：数据新鲜度 + 抓取流水 + 健康分（只有管理号能看）">云端体检</button>
+        <!-- 2026-11-27 用户令「给我一个按键，清理缓存出的，全部重新出」：清全部文案缓存+
+             每型号缓存（手选图/主图/说明书/抓取归档图保留），然后所有型号 force=1 重出。
+             服务端 /api/kitflush 仅管理号；后台 jobman 跑，任务面板可取消。 -->
+        <button class="chip" id="kitflushbtn" title="清掉全部文案缓存和抓取缓存（手选图/主图/说明书/抓取图保留），然后所有型号全部重新出——仅管理号，耗时较长，中途任务面板可取消">清缓存重出</button>
         <!-- 2026-10-31 22:03 用户令：变更日志 / 嫌疑价 / 表格视图 三个功能下线（入口与快捷键一并撤） -->
         <button class="chip" id="extver">更新日志</button>
         <button class="chip" id="extwater">水印</button>
@@ -1353,32 +1349,6 @@ function saveMyImgOwn(){ save('xy2-imgown_' + (window.__ML_U || '__anon__'), MYI
    会一次次把新图顶回去，ES80H-D2S 封面反复跳回实锤）。 */
 var MYIMGTS = load('xy2-imgts_' + (window.__ML_U || '__anon__'), {});
 function saveMyImgTs(){ save('xy2-imgts_' + (window.__ML_U || '__anon__'), MYIMGTS); }
-/* 不建议上架标记（2026-12-21）：管理号标注型号 + 原因，全员可见的全局警示。
-   KV nomark = {c:{r,t,by}}，本地缓存全机共用一份（公共池，不按账号分家）。 */
-var NOMARK = load('ml_nomark_v1', {});
-function saveNomark(){ save('ml_nomark_v1', NOMARK); }
-/* 样机实物图（2026-12-21）：管理号上传、全员可见可放大，独立于官方封面/补图不顶图。
-   KV uimgs = {c:{b,t,by}}，同公共池；localStorage 装不下时静默降级（save 自带 try）。 */
-var UIMG = load('ml_uimgs_v1', {});
-function saveUImg(){ save('ml_uimgs_v1', UIMG); }
-function syncNomark(){
-  if (!AUTH || !AUTH.token) return;
-  authFetch('/nomark').then(function(j){
-    if (!j || !j.ok) return;
-    var ch = JSON.stringify(NOMARK) !== JSON.stringify(j.nomark || {});
-    NOMARK = j.nomark || {};
-    if (ch){ saveNomark(); run(); }
-  }).catch(function(){});
-}
-function syncUimgs(){
-  if (!AUTH || !AUTH.token) return;
-  authFetch('/uimgs').then(function(j){
-    if (!j || !j.ok) return;
-    var cj = j.imgs || {}, ch = false;
-    for (var c in cj) if (JSON.stringify(UIMG[c]) !== JSON.stringify(cj[c])){ UIMG[c] = cj[c]; ch = true; }
-    if (ch){ saveUImg(); run(); }
-  }).catch(function(){});
-}
 /* 成本口径（2026-10-13 用户定稿终版）：**只认云端**——口径存在发布记录 MARKED[c].cs
    里，渲染/亏钱哨兵/缺货哨兵只从 MARKED 读，本机不再存任何口径记忆。
    没发布的卡改口径 = 当场算账不落库（跟定价同款规矩）。 */
@@ -1829,152 +1799,6 @@ function importMyImgs(){
   fi.click();
 }
 
-function pickUImage(c){   // 样机实物照（2026-12-21）：480px JPEG，管理号专用，独立于补图
-  if (!AUTH || AUTH.role !== 'admin'){ alert('样机图由管理号传'); return; }
-  var fi = document.getElementById('imgfile');
-  fi.value = '';
-  fi.onchange = function(){
-    var f = fi.files && fi.files[0];
-    if (!f) return;
-    var fr = new FileReader();
-    fr.onload = function(){
-      var im = new Image();
-      im.onload = function(){
-        var w = im.width, h = im.height, s = Math.min(1, 480 / Math.max(w, h));
-        var cv = document.createElement('canvas');
-        cv.width = Math.max(1, Math.round(w * s)); cv.height = Math.max(1, Math.round(h * s));
-        var cx = cv.getContext('2d');
-        cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height);
-        cx.drawImage(im, 0, 0, cv.width, cv.height);
-        var b64 = cv.toDataURL('image/jpeg', 0.75);
-        UIMG[c] = { b: b64, t: Date.now(), by: (AUTH && AUTH.u) || '' };
-        saveUImg(); run();
-        authFetch('/uimg', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                             body: JSON.stringify({ c: c, b64: b64 }) }, true);
-      };
-      im.onerror = function(){ alert('这张图读不出来，换一张试试'); };
-      im.src = fr.result;
-    };
-    fr.readAsDataURL(f);
-  };
-  fi.click();
-}
-function viewUImg(c){   // 样机图放大查看（2026-12-21；2026-12-27 加复制图）
-  var u = UIMG[c];
-  if (!u || !u.b) return;
-  var _adm2 = AUTH && AUTH.role === 'admin';
-  var old = document.getElementById('uimgmask'); if (old) old.remove();
-  var m = document.createElement('div'); m.id = 'uimgmask';
-  m.style.cssText = 'position:fixed;inset:0;background:rgba(16,24,40,.62);z-index:64;display:flex;align-items:center;justify-content:center';
-  m.innerHTML = '<div style="background:#fff;border-radius:12px;padding:14px;box-shadow:var(--shadow);max-width:min(560px,94vw)">'
-    + '<div style="font-weight:700;font-size:13px;margin-bottom:8px">样机实物照 · ' + esc(c) + '</div>'
-    + '<img src="' + u.b + '" style="max-width:100%;max-height:66vh;display:block;border-radius:8px;border:1px solid var(--line2)">'
-    + '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px">'
-    + (_adm2 ? '<button class="achip" id="uimgcp" title="把这张图复制到系统剪贴板（可粘贴到闲鱼/微信）">复制图片</button>'
-              + '<button class="achip" id="uimgdel" style="color:#d92d20;border-color:#f0b9b3">删除</button>' : '')
-    + '<button class="achip" id="uimgno">关闭</button></div></div>';
-  document.body.appendChild(m);
-  m.addEventListener('click', function(e){ if (e.target === m) m.remove(); });
-  m.querySelector('#uimgno').addEventListener('click', function(){ m.remove(); });
-  var cp = m.querySelector('#uimgcp');
-  if (cp) cp.addEventListener('click', function(){
-    copyImgServer(u.b, cp, '样机图已复制，去聊天窗粘贴就行');
-  });
-  var del = m.querySelector('#uimgdel');
-  if (del) del.addEventListener('click', function(){
-    if (!confirm('删掉 ' + c + ' 的样机图？（所有人都会看不到）')) return;
-    delete UIMG[c]; saveUImg(); run(); m.remove();
-    authFetch('/uimg', { method: 'DELETE', headers: { 'Content-Type': 'application/json' },
-                         body: JSON.stringify({ c: c }) }, true);
-  });
-}
-function copyImgServer(src, btn, okmsg){   // 复制图片到系统剪贴板（2026-12-27，服务端落剪贴板最稳）
-  var old = btn.textContent;
-  btn.disabled = true; btn.textContent = '复制中…';
-  fetch(src).then(function(r){ return r.blob(); }).then(function(b){
-    return new Promise(function(res, rej){
-      var fr = new FileReader();
-      fr.onload = function(){ res(String(fr.result).split(',')[1] || ''); };
-      fr.onerror = function(){ rej(new Error('图片读不出来')); };
-      fr.readAsDataURL(b);
-    });
-  }).then(function(b64){
-    return fetch('/api/imgclip', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                                   body: JSON.stringify({ b64: b64 }) }).then(function(r){ return r.json(); });
-  }).then(function(j){
-    if (j && j.ok){ toastMsg(okmsg || '图片已复制到剪贴板'); btn.textContent = '✓ 已复制'; }
-    else { toastMsg('复制失败：' + ((j && j.msg) || '未知')); btn.textContent = old; }
-    btn.disabled = false;
-    setTimeout(function(){ btn.textContent = old; }, 2200);
-  }).catch(function(e){
-    toastMsg('复制失败：' + e.message);
-    btn.textContent = old; btn.disabled = false;
-  });
-}
-function viewCardImg(core, src){   // 卡片首图放大查看（2026-12-27 用户令：全员可看；换图/复制仅管理号）
-  if (!src) return;
-  var _adm2 = AUTH && AUTH.role === 'admin';
-  var old = document.getElementById('cimgmask'); if (old) old.remove();
-  var m = document.createElement('div'); m.id = 'cimgmask';
-  m.style.cssText = 'position:fixed;inset:0;background:rgba(16,24,40,.62);z-index:64;display:flex;align-items:center;justify-content:center';
-  m.innerHTML = '<div style="background:#fff;border-radius:12px;padding:14px;box-shadow:var(--shadow);max-width:min(560px,94vw)">'
-    + '<div style="font-weight:700;font-size:13px;margin-bottom:8px">产品图 · ' + esc(core) + '</div>'
-    + '<img src="' + src + '" style="max-width:100%;max-height:66vh;display:block;border-radius:8px;border:1px solid var(--line2)">'
-    + '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px">'
-    + (_adm2 ? '<button class="achip" id="cimgre" title="从本机换一张图（换完所有账号都更新）">换图</button>'
-              + '<button class="achip" id="cimgcp" title="把这张图复制到系统剪贴板（可粘贴到闲鱼/微信）">复制图片</button>' : '')
-    + '<button class="achip" id="cimgno">关闭</button></div></div>';
-  document.body.appendChild(m);
-  m.addEventListener('click', function(e){ if (e.target === m) m.remove(); });
-  m.querySelector('#cimgno').addEventListener('click', function(){ m.remove(); });
-  var re = m.querySelector('#cimgre');
-  if (re) re.addEventListener('click', function(){ m.remove(); pickImage(core); });
-  var cp = m.querySelector('#cimgcp');
-  if (cp) cp.addEventListener('click', function(){
-    copyImgServer(src, cp, '产品图已复制，去聊天窗粘贴就行');
-  });
-}
-function openNomarkDlg(c){   // 标记/取消「不建议上架」（2026-12-21，管理号）
-  if (!AUTH || AUTH.role !== 'admin'){ alert('只有管理号能标'); return; }
-  var cur = NOMARK[c];
-  var old = document.getElementById('nmmask'); if (old) old.remove();
-  var m = document.createElement('div'); m.id = 'nmmask';
-  m.style.cssText = 'position:fixed;inset:0;background:rgba(16,24,40,.45);z-index:64;display:flex;align-items:center;justify-content:center';
-  m.innerHTML = '<div style="background:#fff;border-radius:12px;padding:18px 20px;box-shadow:var(--shadow);font-size:14px;width:min(440px,92vw)">'
-    + '<div style="font-weight:700;color:#d92d20;margin-bottom:8px">「' + esc(c) + '」标记不建议上架</div>'
-    + '<div style="font-size:12.5px;color:#5a6478;margin-bottom:8px">标上之后所有账号的这张卡都会挂红色警示条并显示原因（比如：样机有瑕疵、缺配件、翻新机）。</div>'
-    + '<input id="nmr" maxlength="60" placeholder="为什么（必填，60 字内）" style="width:100%;box-sizing:border-box;border:1px solid #d7dce6;border-radius:8px;padding:8px 10px;font-size:13.5px;margin-bottom:10px" value="' + esc(cur ? cur.r : '') + '">'
-    + '<div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">'
-    + (cur ? '<button class="achip" id="nmrm" style="color:#d92d20;border-color:#f0b9b3">取消标记</button>' : '')
-    + '<button class="achip" id="nmno">算了</button>'
-    + '<button class="achip" id="nmok" style="background:#d92d20;border-color:#d92d20;color:#fff">保存</button></div></div>';
-  document.body.appendChild(m);
-  setTimeout(function(){ var p = m.querySelector('#nmr'); if (p) p.focus(); }, 60);
-  m.addEventListener('click', function(e){ if (e.target === m) m.remove(); });
-  m.querySelector('#nmno').addEventListener('click', function(){ m.remove(); });
-  m.querySelector('#nmok').addEventListener('click', function(){
-    var r = (m.querySelector('#nmr').value || '').trim();
-    if (!r){ alert('写一句为什么，不然别人看不懂'); return; }
-    if (!AUTH || !AUTH.token){ alert('先登录'); return; }
-    authFetch('/nomark', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                           body: JSON.stringify({ c: c, r: r }) }, true)
-      .then(function(j){
-        if (j && j.ok){ NOMARK[c] = { r: r, t: Date.now(), by: AUTH.u }; saveNomark(); run(); m.remove(); }
-        else alert((j && j.msg) || '保存失败');
-      }).catch(function(e){ alert('网络问题：' + e); });
-  });
-  var rm = m.querySelector('#nmrm');
-  if (rm) rm.addEventListener('click', function(){
-    if (!AUTH || !AUTH.token){ return; }
-    authFetch('/nomark', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                           body: JSON.stringify({ c: c, r: '' }) }, true)
-      .then(function(j){
-        if (j && j.ok){ delete NOMARK[c]; saveNomark(); run(); m.remove(); }
-        else alert((j && j.msg) || '取消失败');
-      }).catch(function(e){ alert('网络问题：' + e); });
-  });
-}
-
 /* ================= 归一化（与 build.py 严格一致） ================= */
 function half(s){
   return String(s == null ? '' : s)
@@ -2214,17 +2038,9 @@ function calcHTML(it){
      没记过（老发布/没发布）= 默认第一项；本地不再有任何口径记忆 */
   var _cs = MARKED[it.c] && MARKED[it.c].cs;
   if (_cs && _cs.l && opts.length > 1){
-    /* 2026-12-21 实锤（BCD-536WGHSSEDSD）：saveCostSel 存格头「价格含税·皓群」，
-       costOptions 标签是「价格含税（皓群）」——严格相等永失配，回退第一货源。
-       改归一化标签匹配：标签+价都对优先，表里改过价则按标签命中（口径归属不变）。 */
-    var _ncl = normBasis(_cs.l), _hit = -1;
     for (var _i = 0; _i < opts.length; _i++){
-      if (normBasis(opts[_i].l) === _ncl){
-        _hit = _i;
-        if (String(opts[_i].v) === String(_cs.v)) break;
-      }
+      if (opts[_i].l === _cs.l && String(opts[_i].v) === String(_cs.v)){ pick = opts[_i]; break; }
     }
-    if (_hit >= 0) pick = opts[_hit];
   }
   var sel;
   if (opts.length > 1){
@@ -2411,6 +2227,7 @@ var PERM_DEFS = [
   ['xysj',        '闲鱼数据',          '入口与面板', '内嵌数据管家'],
   ['xyops',       '闲鱼链接',          '入口与面板', '编辑宝贝 / 查看宝贝'],
   ['xysoft',      '链接软件内打开',    '入口与面板', '勾上=闲鱼链接在软件里打开；不勾=浏览器打开'],
+  ['kitset',      '宝',                '入口与面板', '控制卡片「宝」按钮（蓝底四张+暗角聚光）'],
   // 2026-11-26 用户令「把这两个也做成权限」：原来写死只渲染给管理号的两颗卡片按钮
   ['hjdb',        '号价对比',          '入口与面板', '卡片功能条「号价对比」——看所有闲鱼号各定的什么价、差多少'],
   ['natforce',    '定死发全国',        '入口与面板', '卡片功能条「📍定死发全国」——发往定死全国·100运费'],
@@ -2920,8 +2737,6 @@ function afterAuth(){
   /* 侧栏只保留管理号的「子用户发布」下拉（2026-10-09 定稿：子账号看自己的发布
      走「已发布」chip + 顶栏，不再要「我的发布」块）；显隐统一在 applyPermBar 管 */
   syncImgs();    // 补图并到云端（别人补的拉下来，自己补的推上去）
-  syncNomark();  // 不建议上架标记拉下来（2026-12-21）
-  syncUimgs();   // 样机实物图拉下来（2026-12-21）
   loadXyNames(); // 闲鱼号本地记忆按账号各一份（2026-10-13：不再全机通用串号）
   loadXy();     // 自己名下的闲鱼号配置（标记直选 + 顶栏筛选用）
   var bar = document.getElementById('updbar');
@@ -3708,7 +3523,7 @@ function loadSubRec(){
     }
     fetchPubAll(false, function(j){ _pj = j; paintSubRec(j, _pal); })   // 后台刷到新数据 → 原地重画（发布数会更新）
       .then(function(j){ _pj = j; paintSubRec(j, _pal); })
-      .catch(function(){ sel.innerHTML = '<option value="">网络不通（开了代理请给 auth.tingjiabaobao.de5.net 设直连）</option>'; });
+      .catch(function(){ sel.innerHTML = '<option value="">网络不通（开了代理请给 kdns.fr 设直连）</option>'; });
     fetchAdminList().then(function(al){ _pal = al; if (_pj) paintSubRec(_pj, al); });
   } else {
     /* 2026-10-09 用户定稿：子账号不要下拉，点「我的发布」标题直接进入；
@@ -3725,7 +3540,7 @@ function loadSubRec(){
       }
       showSubRec('0');
     }).catch(function(){
-      if (lbl) lbl.textContent = '我的发布（网络不通，请给 auth.tingjiabaobao.de5.net 设直连）';
+      if (lbl) lbl.textContent = '我的发布（网络不通，请给 kdns.fr 设直连）';
     });
   }
 }
@@ -4684,11 +4499,9 @@ function renderItem(it){
   var _ssTxt = { ok: '有货有价', 'no-price': '有货无价', 'no-stock': '有价无货', none: '无货无价' }[_ss] || '';
 
   return '<article class="card' + (marked ? ' marked' : '') + (svRO ? ' svro' : '') + '" data-key="' + esc(it.c) + '">'
-    + (NOMARK[it.c] ? '<div class="nomark" style="background:#fdeceb;border-bottom:1px solid #f0b9b3;color:#b42318;font-size:12px;font-weight:600;padding:5px 12px">⚠ 不建议上架：' + esc(NOMARK[it.c].r) + '</div>' : '')
     + '<div class="chead" style="position:relative">'
-    + (img ? '<img class="pimg" loading="lazy" style="cursor:zoom-in" data-cimgview="' + esc(it.c) + '" title="点开看大图" src="' + img + '" alt="">'
+    + (img ? '<img class="pimg" loading="lazy" src="' + img + '" alt="">'
            : '<div class="pimg ph">' + PH_SVG + (pok('addimg') ? '<button class="addimg" data-addimg="' + esc(it.c) + '">＋ 补图</button>' : '') + '</div>')
-    + (UIMG[it.c] && UIMG[it.c].b ? '<img class="pimg" style="margin-left:4px;cursor:zoom-in" data-uimgview="' + esc(it.c) + '" title="样机实物照（点开看大图）" src="' + UIMG[it.c].b + '" alt="样机图">' : '')
     + (img && _adm && pok('addimg') ? '<button class="kimgre" data-addimg="' + esc(it.c) + '" title="从本机换一张图（隐藏的图重新补图即恢复）">换图</button>' : '')
     + (_del ? '<button class="kimgdel" data-delimg="' + esc(it.c) + '" title="' + (_adm ? '隐藏这张图（所有人看不到；换图即恢复）' : '删掉我补的这张图') + '">×</button>' : '')
     + '<div class="chead-main"><div class="moline">'
@@ -4702,10 +4515,10 @@ function renderItem(it){
     + '<span class="acts">'
     + (!svRO && (!SUBVIEW || SUBVIEW.u === '0' || svInfo) ? '<button class="markbtn" data-mark="' + esc(it.c) + '">' + ((marked || svInfo) ? '取消发布' : '标记已发布') + '</button>' : '')
     + (pok('calc') ? '<button class="copy" data-copy="' + it._uid + '">复制</button>' : '')
+    + (pok('kitset') ? '<button class="copy" data-baodoc="' + esc(it.c) + '" title="宝套图（独立工具）：蓝底四张 + 暗角聚光四张，一个窗里全看到">宝</button>' : '')
+    + (_adm && pok('kitset') ? '<button class="copy" data-kitflush="' + esc(it.c) + '" title="只清这台的抓取/文案缓存并全部重出（手选图/主图/说明书/抓取图保留，约1-3分钟，仅管理号）">清缓存重出</button>' : '')
     + '<button class="markbtn" data-manual="' + esc(it.c) + '" title="打开这台机器对应的海尔电子说明书（官方接口直查型号，失败退通用页）">说明书</button>'
     + '<button class="markbtn gw" data-gwview="' + esc(it.c) + '" title="打开这台机器对应的官网产品页（没记录就用必应搜型号）">官网</button>'
-    + (_adm ? '<button class="uadd" data-uimgadd="' + esc(it.c) + '" title="传/换这台的样机实物照（所有人可见，有图时显示在官方图隔壁）">' + (UIMG[it.c] && UIMG[it.c].b ? '换样机图' : '＋样机图') + '</button>'
-            + '<button class="nmb" data-nomark="' + esc(it.c) + '" title="标记/取消「不建议上架」">' + (NOMARK[it.c] ? '改原因' : '🚫不上架') + '</button>' : '')
     + '</span></div>'
     + '<div class="tags">'
     + '<span class="sellbadge s-' + _ss + '" title="' + (it._md ? '美的/容声表：只看有没有报价（不走用友库存）' : '按用友实时库存 + 报价：绿=有货有价能卖 / 黄=缺一头 / 灰=三无') + '">' + _ssTxt + '</span>'
@@ -5888,65 +5701,6 @@ function openXyMergeIn(dst){
   });
 }
 
-/* 回收站（2026-12-19）：取消发布/删账号清掉的记录云端 marktrash 留 60 天，这里看 + 恢复。
-   恢复走 POST /trash/rest（带 c=恢复该型号，不带=全部）；恢复后 syncMarks 以云端为准拉回本地。
-   12-09 TB 误删 242 条只能靠 D1 回档抢救的事故之后定的规矩。 */
-function openTrash(){
-  if (!AUTH || !AUTH.token){ alert('先登录再看回收站'); return; }
-  var old = document.getElementById('trashmask'); if (old) old.remove();
-  var m = document.createElement('div'); m.id = 'trashmask';
-  m.style.cssText = 'position:fixed;inset:0;background:rgba(16,24,40,.45);z-index:63;display:flex;align-items:center;justify-content:center';
-  m.innerHTML = '<div style="background:#fff;border-radius:12px;padding:18px 20px;box-shadow:var(--shadow);font-size:14px;width:min(520px,92vw);max-height:80vh;display:flex;flex-direction:column">'
-    + '<div style="font-weight:700;margin-bottom:10px">发布记录回收站 <span style="font-weight:400;font-size:12px;color:#8a94a6">云端留 60 天，过期自动清</span></div>'
-    + '<div id="trashbody" style="flex:1;overflow:auto;font-size:12.5px;color:#333">加载中…</div>'
-    + '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">'
-    + '<button class="achip" id="trashrestall" style="background:#2e6be6;border-color:#2e6be6;color:#fff">恢复全部</button>'
-    + '<button class="achip" id="trashno">关闭</button></div></div>';
-  document.body.appendChild(m);
-  function close(){ m.remove(); }
-  m.querySelector('#trashno').addEventListener('click', close);
-  m.querySelector('#trashrestall').addEventListener('click', function(){ doRest('', m); });
-  m.addEventListener('click', function(e){ if (e.target === m) close(); });
-  function fmtT(ts){ try { return new Date(+ts).toLocaleString('zh-CN', { hour12: false }); } catch(e2){ return ''; } }
-  authFetch('/trash', null, true).then(function(j){
-    if (!j || !j.ok){ m.querySelector('#trashbody').textContent = (j && j.msg) || '读取失败'; return; }
-    var cards = j.cards || {}, names = Object.keys(cards);
-    if (!names.length){ m.querySelector('#trashbody').innerHTML = '<div style="color:#8a94a6;padding:20px 0;text-align:center">回收站是空的</div>'; return; }
-    names.sort();
-    m.querySelector('#trashbody').innerHTML = names.map(function(c){
-      var rows = cards[c] || [];
-      var dts = rows.map(function(r){ return fmtT(r.at); }).sort().reverse()[0] || '';
-      return '<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px dashed #eef0f4">'
-        + '<span style="flex:1;min-width:0;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(c) + '</span>'
-        + '<span style="font-size:11.5px;color:#8a94a6;flex:none">' + rows.length + ' 条 · 删于 ' + esc(dts) + '</span>'
-        + '<button class="achip" data-trest="' + esc(c) + '" style="background:#eaf7ee;border-color:#bfe6cb">恢复</button></div>';
-    }).join('');
-    m.querySelector('#trashbody').addEventListener('click', function(e){
-      var b = e.target.closest ? e.target.closest('[data-trest]') : null;
-      if (b) doRest(b.getAttribute('data-trest'), m);
-    });
-  }).catch(function(e){ m.querySelector('#trashbody').textContent = '网络问题：' + e; });
-  function doRest(c, mm){
-    var btns = mm.querySelectorAll('.achip');
-    for (var i = 0; i < btns.length; i++) btns[i].disabled = true;
-    authFetch('/trash/rest', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                               body: JSON.stringify(c ? { c: c } : {}) }, true)
-      .then(function(j){
-        if (j && j.ok){
-          netToast('已恢复 ' + (j.restored || 0) + ' 条发布记录——云端正在拉回');
-          try { syncMarks(); } catch(e2){}
-          mm.remove();
-        } else {
-          netToast((j && j.msg) || '恢复失败');
-          var bb = mm.querySelectorAll('.achip'); for (var k2 = 0; k2 < bb.length; k2++) bb[k2].disabled = false;
-        }
-      }).catch(function(e){
-        netToast('网络问题：' + e);
-        var bb = mm.querySelectorAll('.achip'); for (var k3 = 0; k3 < bb.length; k3++) bb[k3].disabled = false;
-      });
-  }
-}
-
 /* 一键全部取消标记发布（2026-10-14 用户要求）：清空当前登录账号的整份 MARKED，
    定价、闲鱼ID一起没，云端 pub_/pubp_ 逐条整删（worker on=false 连镜像一起清）。
    破坏性大 → 必须输当前账号的登录密码，走 /login 真验证，过了才动第一条。 */
@@ -5982,7 +5736,7 @@ function openUnmarkAll(){
     + _names.map(function(n){ return '<option value="' + esc(n) + '">' + esc(n) + '（' + _src[n] + ' 条）</option>'; }).join('')
     + '</select></div>'
     + '<div id="unallstat" style="font-size:13px;color:#5a6478;line-height:1.8;margin-bottom:12px"></div>'
-    + '<div style="font-size:13px;color:#b45309;margin-bottom:12px">所选范围的发布记录（含闲鱼ID、定价）会取消发布，云端先移入回收站（留 60 天，误删可在「闲鱼号管理 → 回收站」恢复）。确认请输入 <b>' + esc(AUTH.u) + '</b> 的登录密码：</div>'
+    + '<div style="font-size:13px;color:#b45309;margin-bottom:12px">所选范围的发布记录（含闲鱼ID、定价）会清掉，<b>云端同步删除，不可恢复</b>。确认请输入 <b>' + esc(AUTH.u) + '</b> 的登录密码：</div>'
     + '<input id="unallpw" type="password" placeholder="登录密码" style="width:100%;box-sizing:border-box;border:1px solid #d7dce6;border-radius:8px;padding:8px 10px;font-size:13.5px;margin-bottom:6px">'
     + '<div id="unallerr" style="font-size:12.5px;color:#d92d20;min-height:18px"></div>'
     + '<div style="display:flex;gap:8px;justify-content:flex-end">'
@@ -6112,10 +5866,9 @@ function openXyMgr(onchg){
          : '')
       + '<div style="border-top:1px solid #f0d9d6;padding-top:12px;margin-bottom:14px">'
       + '<div style="font-size:12px;color:#8a94a6;margin-bottom:6px">危险操作</div>'
-      + '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">'
+      + '<div style="display:flex;align-items:center;gap:8px">'
       + '<button class="achip" id="xymunall" style="color:#d92d20;border-color:#f0b9b3">取消标记发布</button>'
-      + '<button class="achip" id="xymtrash" style="color:#1a7f37;border-color:#bfe6cb">回收站</button>'
-      + '<span style="font-size:11.5px;color:#b0b7c3">清空会先入云端回收站（留 60 天，可恢复）；取消发布要输登录密码</span></div></div>'
+      + '<span style="font-size:11.5px;color:#b0b7c3">按号或整个账号清空发布记录，要输登录密码</span></div></div>'
       + '<div style="text-align:right"><button class="achip" id="xymok" style="background:#2e6be6;border-color:#2e6be6;color:#fff">完成</button></div></div>';
   }
   render(-1);
@@ -6203,7 +5956,6 @@ function openXyMgr(onchg){
       return;
     }
     if (e.target.closest ? e.target.closest('#xymunall') : null){ openUnmarkAll(); return; }
-    if (e.target.closest ? e.target.closest('#xymtrash') : null){ openTrash(); return; }
     if (e.target.closest ? e.target.closest('#xymok') : null){ m.remove(); return; }
     if (e.target === m) m.remove();
   });
@@ -6658,6 +6410,1623 @@ function pollJob(key, onDone, onErr, tick){
   return timer;
 }
 
+/* ================= 宝套图（2026-11-04 用户令：蓝底+聚光合并成一个窗） =================
+   左卡蓝底四张（1080×1080）、右卡暗角聚光四张，各自带 重新生成/打开文件夹，
+   点图放大。生成完不自动开文件夹（2026-11-04 用户令）。缺哪套开窗自动补哪套。 */
+function openBaoView(k){
+  var old = document.getElementById('baoview'); if (old) old.remove();
+  var wrap = document.createElement('div'); wrap.id = 'baoview';
+  wrap.style.cssText = 'position:fixed;inset:0;background:#f7f7f5;z-index:70;display:flex;flex-direction:column;font-size:13px;color:#1c1e22';
+  /* 2026-11-27 用户令：顶部黑条整条删除——进度全部下放到每列自己的进度条
+     （#bao_prog_*，生成到哪一步在干嘛一一列出），关闭钮浮在右上角。 */
+  wrap.innerHTML =
+      /* 2026-11-28 用户令：往上延升不留白——原 40px 顶距是删掉的黑条/关闭钮遗留 */'<div style="flex:1;overflow:hidden;padding:10px 16px 12px;display:flex"><div style="max-width:1760px;margin:0 auto;width:100%;display:flex;gap:10px;align-items:stretch;min-height:0">'
+    +   /* 2026-11-17 用户令：三列（第三列直接复制科科一份）；「打开文件夹/重新生成」
+           按钮从图卡头挪到栏头，「蓝底套图/暗角聚光」卡头字样删掉。
+           坑：注释不能夹在两个加号中间——会变一元加把字符串转成 NaN（11-14 实锤）。 */
+      '<div style="flex:1;min-width:0;background:#fff;border:1px solid #e8e8e4;border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;min-height:0">'
+      +     '<div style="display:flex;align-items:center;gap:6px;margin-bottom:8px;flex:0 0 auto;flex-wrap:wrap;row-gap:4px">'
+      +       '<b style="font-size:13px;color:#1d4ed8">科科文案</b>'
+      +       '<span style="flex:1"></span>'
+      +       '<button data-baocancel="k" style="border:1px solid #f0b9b3;background:#fff;color:#d92d20;border-radius:7px;padding:4px 10px;font-size:11.5px;font-weight:600;cursor:pointer;display:none">取消</button>'
+      +       '<button id="mjd_k" style="border:1px solid #c7d2fe;background:#eef2ff;color:#1d4ed8;border-radius:7px;padding:4px 10px;font-size:11.5px;font-weight:600;cursor:pointer">样机</button>'
+      +       '<button id="cpk_k" style="border:1px solid #c7d2fe;background:#eef2ff;color:#1d4ed8;border-radius:7px;padding:4px 10px;font-size:11.5px;font-weight:600;cursor:pointer">复制文案</button>'
+      +     '</div>'
+      +     '<div id="bao_prog_k" style="display:none;background:#f6f8fc;border:1px solid #e3e8f0;border-radius:10px;padding:6px 10px;margin-bottom:8px;flex:0 0 auto"></div>'
+      +     '<div id="bao_cpy_k" style="flex:0 1 auto;min-height:0;overflow:auto;cursor:copy"></div>'
+      +     baoCard('k', '科科图片',
+              '<button data-baoopen="k" title="打开这套图的保存文件夹" style="border:1px solid #c7d2fe;background:#eef2ff;color:#1d4ed8;border-radius:7px;padding:4px 10px;font-size:11.5px;cursor:pointer">打开文件夹</button>'
+            + '<button id="cp4_k" style="' + 'border:1px solid #c7d2fe;background:#eef2ff;color:#1d4ed8;border-radius:7px;padding:4px 10px;font-size:11.5px;font-weight:600;cursor:pointer' + '">复制图片</button>'
+            + '<button id="bao_pick" title="铺出抓到的全部候选图，点选主图/尺寸图；面板没选完被关掉也随时点这里重开" style="border:1px solid #1d4ed8;background:#1d4ed8;color:#fff;border-radius:7px;padding:4px 10px;font-size:11.5px;font-weight:600;cursor:pointer">选图</button>'
+            + '<button id="bimg_k" title="四张图整套重渲染（用现有文案，文案不动）" style="' + 'border:1px solid #c7d2fe;background:#eef2ff;color:#1d4ed8;border-radius:7px;padding:4px 10px;font-size:11.5px;font-weight:600;cursor:pointer' + '">重新生成图</button>')
+      +   '</div>'
+      +   '<div style="flex:1;min-width:0;background:#fff;border:1px solid #e8e8e4;border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;min-height:0">'
+      +     '<div style="display:flex;align-items:center;gap:6px;margin-bottom:8px;flex:0 0 auto;flex-wrap:wrap;row-gap:4px">'
+      +       '<b style="font-size:13px;color:#6d28d9">东星斑文案</b>'
+      +       '<span style="flex:1"></span>'
+      +       '<button data-baocancel="s" style="border:1px solid #f0b9b3;background:#fff;color:#d92d20;border-radius:7px;padding:4px 10px;font-size:11.5px;font-weight:600;cursor:pointer;display:none">取消</button>'
+      +       '<button id="mjd_s" style="border:1px solid #ddd6fe;background:#f5f3ff;color:#6d28d9;border-radius:7px;padding:4px 10px;font-size:11.5px;font-weight:600;cursor:pointer">样机</button>'
+      +       '<button id="cpk_s" style="border:1px solid #ddd6fe;background:#f5f3ff;color:#6d28d9;border-radius:7px;padding:4px 10px;font-size:11.5px;font-weight:600;cursor:pointer">复制文案</button>'
+      +     '</div>'
+      +     '<div id="bao_prog_s" style="display:none;background:#faf9ff;border:1px solid #ddd6fe;border-radius:10px;padding:6px 10px;margin-bottom:8px;flex:0 0 auto"></div>'
+      +     '<div id="bao_cpy_s" style="flex:0 1 auto;min-height:0;overflow:auto;cursor:copy"></div>'
+      +     baoCard('s', '东星斑图片',
+              '<button data-baoopen="s" title="打开这一列的保存文件夹" style="border:1px solid #ddd6fe;background:#f5f3ff;color:#6d28d9;border-radius:7px;padding:4px 10px;font-size:11.5px;cursor:pointer">打开文件夹</button>'
+            + '<button id="cp4_s" style="' + 'border:1px solid #ddd6fe;background:#f5f3ff;color:#6d28d9;border-radius:7px;padding:4px 10px;font-size:11.5px;font-weight:600;cursor:pointer' + '">复制图片</button>'
+            + '<button id="bimg_s" title="这一列四张图整套 AI 重出（约 1-2 分钟）" style="' + 'border:1px solid #ddd6fe;background:#f5f3ff;color:#6d28d9;border-radius:7px;padding:4px 10px;font-size:11.5px;font-weight:600;cursor:pointer' + '">重新生成图</button>')
+      +   '</div>'
+      +   '<div style="flex:1;min-width:0;background:#fff;border:1px solid #e8e8e4;border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;min-height:0">'
+      +     '<div style="display:flex;align-items:center;gap:6px;margin-bottom:8px;flex:0 0 auto;flex-wrap:wrap;row-gap:4px">'
+      +       '<b style="font-size:13px;color:#1d4ed8">文案三</b>'
+      +       '<span style="flex:1"></span>'
+      +       '<button id="mjd_k2" style="border:1px solid #c7d2fe;background:#eef2ff;color:#1d4ed8;border-radius:7px;padding:4px 10px;font-size:11.5px;font-weight:600;cursor:pointer">样机</button>'
+      +       '<button id="cpk_k2" style="border:1px solid #c7d2fe;background:#eef2ff;color:#1d4ed8;border-radius:7px;padding:4px 10px;font-size:11.5px;font-weight:600;cursor:pointer">复制文案</button>'
+      +     '</div>'
+      +     '<div id="bao_prog_k2" style="display:none;background:#f6f8fc;border:1px solid #e3e8f0;border-radius:10px;padding:6px 10px;margin-bottom:8px;flex:0 0 auto"></div>'
+      +     '<div id="bao_cpy_k2" style="flex:0 1 auto;min-height:0;overflow:auto;cursor:copy"></div>'
+      +     baoCard('k2', '文案三图片',
+              '<button data-baoopen="k" title="跟科科同一套图，打开同一个文件夹" style="border:1px solid #c7d2fe;background:#eef2ff;color:#1d4ed8;border-radius:7px;padding:4px 10px;font-size:11.5px;cursor:pointer">打开文件夹</button>'
+            + '<button id="cp4_k2" style="' + 'border:1px solid #c7d2fe;background:#eef2ff;color:#1d4ed8;border-radius:7px;padding:4px 10px;font-size:11.5px;font-weight:600;cursor:pointer' + '">复制图片</button>'
+            + '<button id="bimg_k2" title="跟科科同一套图，整套重渲染（文案不动）" style="' + 'border:1px solid #c7d2fe;background:#eef2ff;color:#1d4ed8;border-radius:7px;padding:4px 10px;font-size:11.5px;font-weight:600;cursor:pointer' + '">重新生成图</button>')
+      +   '</div>'
+    + '</div>'
+    + '</div></div>';
+  document.body.appendChild(wrap);
+  /* 2026-11-04 修「关窗重开不显示」：轮询/重试句柄全收 TIMERS，关窗统一清——
+     原来关窗后旧窗的 setInterval 还在天上跑（幽灵轮询），白烧接口还抢状态 */
+  var TIMERS = [];
+  function T(id){ TIMERS.push(id); return id; }
+  /* 2026-11-28 用户令「关闭不要了，按键盘 ESC 键就退出」：右上关闭钮删掉，
+     ESC=关窗清轮询；选图面板/大图浮层开着时 ESC 不抢（上层自己处理）。 */
+  function baoEsc(e){
+    if (e.key !== 'Escape') return;
+    if (pickPanel || document.getElementById('bao_zoom')) return;
+    closeBao();
+  }
+  function closeBao(){
+    document.removeEventListener('keydown', baoEsc, true);
+    TIMERS.forEach(function(id){ clearTimeout(id); clearInterval(id); });
+    wrap.remove();
+  }
+  document.addEventListener('keydown', baoEsc, true);
+  /* 2026-11-17 用户令：卡头删、按钮挪栏头；图片也包一个胶囊；图片组贴列底对齐
+     （三列文案长短不一时，图组下缘对齐），与文案胶囊之间留 12px 间隔。 */
+  /* 2026-11-27 用户令二改：栏头收进胶囊里面——列名 + 打开文件夹/复制图片/重新生成图
+     全部包进面板卡片；列头只剩文案相关按键（重新生成文案/样机/复制文案/选图/取消）。
+     按键 id/data 属性原样保留，绑定按 id/属性找，挪位置不受影响。 */
+  function baoCard(t, nm, btns){
+    return '<div id="bao_card_' + t + '" style="flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;margin-top:12px">'
+      +   '<div id="bao_cap_' + t + '" style="box-sizing:border-box;border:1px solid #e3e8f0;background:#fbfcfe;border-radius:14px;padding:10px">'
+      +     '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;row-gap:4px;margin-bottom:8px">'
+      +       '<b style="font-size:12.5px;color:#334155">' + nm + '</b>'
+      +       '<span style="flex:1"></span>'
+      +       btns
+      +     '</div>'
+      +     '<div style="display:grid;grid-template-columns:repeat(2,1fr);grid-template-rows:repeat(2,1fr);justify-content:center;align-content:center;gap:6px" id="bao_grid_' + t + '"></div>'
+      +   '</div>'
+      + '</div>';
+  }
+  /* 取消按钮显隐 + 点击（2026-11-14 用户令「我连取消的按键都没有」）：
+     蓝底=jobman 任务（/api/jobcancel），聚光=pubwork 串行槽（/api/pubcancel）。
+     后端只立旗，任务在下一个进度打点收工。 */
+  function setCancelVis(t, on){
+    var b = wrap.querySelector('[data-baocancel="' + t + '"]');
+    if (b) b.style.display = on ? 'inline-block' : 'none';
+  }
+  wrap.querySelectorAll('[data-baocancel]').forEach(function(el){
+    el.addEventListener('click', function(){
+      var t = el.getAttribute('data-baocancel');
+      if (t === 'k'){
+        fetch('/api/jobcancel?key=' + encodeURIComponent('kitset:' + k));
+      } else {
+        fetch('/api/pubcancel', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+      }
+      msg(t, '取消中…');
+    });
+  });
+  /* 失败记忆（2026-11-14 用户令「跑失败了再点进来又接着跑」）：失败记进 localStorage，
+     开窗自动补缺时不再自动重跑——显示「上次生成失败」，想跑点「重新生成」（点时清记录）。 */
+  var FKEY = 'bao_fail_v1';
+  function failMap(){ try { return JSON.parse(localStorage.getItem(FKEY) || '{}') || {}; } catch(e){ return {}; } }
+  function markFail(t){ var m = failMap(); m[k + ':' + t] = Date.now(); try { localStorage.setItem(FKEY, JSON.stringify(m)); } catch(e){} }
+  function clearFail(t){ var m = failMap(); delete m[k + ':' + t]; try { localStorage.setItem(FKEY, JSON.stringify(m)); } catch(e){} }
+  function failedBefore(t){ return !!failMap()[k + ':' + t]; }
+  function failMsg(t, e){
+    _kcopyRun = false;
+    var s = String((e && (e.message || e)) || '生成失败');
+    markFail(t);
+    if (s.indexOf('已取消') >= 0){ msg(t, '已取消'); return; }
+    msg(t, '✗ ' + s, true);
+  }
+  var KLAB = {1: '主图', 2: '参数', 3: '卖点', 4: '尺寸'};
+  var SLAB = {'1_首图': '首图', '2_机器图': '机器展示', '4_核心参数': '机器参数', '5_尺寸图': '尺寸图'};
+  var SFILES = [];
+  function kImg(n){ return '/api/kitimg/' + encodeURIComponent(k) + '/' + encodeURIComponent('蓝底') + '/img_' + n + '.jpg'; }
+  function sImg(f){ return '/pubimg/' + encodeURIComponent(k) + '/' + encodeURIComponent('聚光') + '/' + encodeURIComponent(f); }
+  /* 2026-11-27 用户令：黑条删了——每列自带进度条，生成到哪一步在干嘛一一列出
+     （最新在上、最多留 5 条）；秒数/百分比跳动的重复进度原位更新不刷屏。
+     2026-11-28 用户令：抓取阶段（官网/说明书/欣盛/中关村/潜行…）不堆细节，
+     只显示当前在干嘛一行，写文案/出图阶段恢复一一列出。 */
+  var PROG = {k: [], s: [], k2: []};
+  var CRAWL_RE = /抓取|爬虫|潜行|说明书|官网|欣盛|中关村/;
+  /* 2026-11-28 用户令「跑的时候可以在文案框里面跑，跑完再显示文案」：
+     科科文案重出期间进度直接画进 #bao_cpy_k（与东星斑/文案三同款），完成后
+     renderKCopy 把文案画回去。出图（genK）不受影响，仍走 #bao_prog_k。 */
+  var _kcopyRun = false;
+  /* 2026-11-28 用户令「这样显示我都不知道他在跑什么」：三步导航条 + 一句人话。
+     2026-12-11 用户令「全部都走聚水潭」：阶段①口径改为聚水潭商品档案。
+     ①抓取素材（聚水潭商品档案）②写文案（标题·卖点·售后）③出图（四张1080×1080），
+     当前步蓝底高亮；秒数/百分比照常保留原位跳动；✓完成/✗失败不走导航条。 */
+  var _PH_NAME = ['抓取素材', '写文案', '出图'];
+  var _PH_TXT = {1: '正在抓取图片和参数：聚水潭商品档案',
+                 2: '正在写文案：标题 · 卖点 · 售后',
+                 3: '正在生成图片：四张 1080×1080'};
+  function _phaseOf(s){
+    /* 2026-12-09 need_pick 指引被吞实锤（BCD-473WGHSS9DG9U1「根本生不出来」）：
+       缺尺寸图的面板指引含「尺寸图」三个字 → 误判成出图阶段 → 显示假进度
+       「正在生成图片：四张 1080×1080」，把「请点选尺寸图/没尺寸图？自动画」
+       操作指引全吞了——用户以为在生成，实际在等选图。指引类文本（选图/
+       面板动作词）一律原样透出，绝不转阶段人话。 */
+    if (/选图面板|点选|候选图|还没选|自动画|面板关了|直接上传/.test(s)) return 0;
+    if (/文案|标题|卖点|售后/.test(s)) return 2;
+    if (/渲染|出图|合成|首图|机器图|落盘|水印/.test(s)) return 3;
+    if (/抓|官网|说明书|欣盛|中关村|潜行|机图|下载|参数/.test(s)) return 1;
+    return 0;
+  }
+  function _stepHtml(ph, txt, tm){
+    var dots = '';
+    for (var i = 1; i <= 3; i++){
+      dots += '<span style="display:inline-block;padding:3px 12px;margin:0 8px 8px 0;border-radius:999px;font-size:11.5px;font-weight:600;'
+        + (i === ph ? 'background:#1d4ed8;color:#fff">▶ ' : 'background:#eef1f6;color:#98a0ac">') + _PH_NAME[i-1] + '</span>';
+    }
+    return '<div>' + dots + '</div>'
+      + '<div style="font-size:12.5px;color:#334155;line-height:1.7">' + esc(txt)
+      + (tm ? '<span style="color:#b4b9c2;font-size:10.5px;margin-left:8px">' + tm + '</span>' : '') + '</div>';
+  }
+  function msg(t, s, bad){
+    if (!s) return;
+    var txt = String(s);
+    /* 黑话直白化：按阶段统一改人话，原文秒数/百分比保留 */
+    var ph = _phaseOf(txt);
+    var _sec = txt.match(/（已\s*\d+\s*秒）/);
+    var _pct = txt.match(/（\d+%）/);
+    var det = ph ? (_PH_TXT[ph] + (_pct ? ' ' + _pct[0] : '') + (_sec ? ' ' + _sec[0] : '')) : txt;
+    var d0 = new Date();
+    var tm0 = ('0' + d0.getHours()).slice(-2) + ':' + ('0' + d0.getMinutes()).slice(-2) + ':' + ('0' + d0.getSeconds()).slice(-2);
+    if (t === 'k' && _kcopyRun){
+      var kbx = wrap.querySelector('#bao_cpy_k');
+      if (kbx){
+        kbx.innerHTML = _stepHtml(ph, det, tm0);
+        return;
+      }
+    }
+    var arr = PROG[t] || (PROG[t] = []);
+    var base = det.replace(/（已\s*\d+\s*秒）/g, '').replace(/（\d+%）/g, '');
+    if (CRAWL_RE.test(base)) arr.length = 0;
+    var d = new Date();
+    var tm = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2) + ':' + ('0' + d.getSeconds()).slice(-2);
+    if (arr.length && arr[0].base === base){ arr[0].txt = det; arr[0].tm = tm; arr[0].bad = !!bad; }
+    else arr.unshift({base: base, txt: det, tm: tm, bad: !!bad});
+    if (arr.length > 5) arr.length = 5;
+    var el = wrap.querySelector('#bao_prog_' + t); if (!el) return;
+    var h = '';
+    arr.forEach(function(L, i){
+      var _p2 = i === 0 ? _phaseOf(L.txt) : 0;
+      if (_p2){
+        h += _stepHtml(_p2, L.txt, L.tm);
+      } else {
+        h += '<div style="font-size:11px;line-height:1.6;color:' + (i === 0 ? (L.bad ? '#d92d20' : '#1d4ed8') : '#8a929e')
+          + ';white-space:pre-wrap;overflow:hidden;text-overflow:ellipsis">' + esc(L.txt)
+          + '<span style="color:#b4b9c2;font-size:10px;margin-left:6px">' + L.tm + '</span></div>';
+      }
+    });
+    el.innerHTML = h;
+    el.style.display = 'block';
+    /* 2026-11-28 用户令「生成好了，这个就不用显示了」：✓ 完成消息亮 3 秒自动收，
+       不留一堆跑完的旧进度；失败（✗/bad）照旧常驻看得见。 */
+    if (/^✓|^已重出$|^文案已重出/.test(txt) && !bad){
+      T(setTimeout(function(){
+        var a2 = PROG[t] || (PROG[t] = []);
+        a2.length = 0;
+        var el2 = wrap.querySelector('#bao_prog_' + t);
+        if (el2){ el2.style.display = 'none'; el2.innerHTML = ''; }
+      }, 3000));
+    }
+  }
+  function zoom(src, title){
+    var old = document.getElementById('bao_zoom'); if (old) old.remove();
+    var z = document.createElement('div'); z.id = 'bao_zoom';
+    z.style.cssText = 'position:fixed;inset:0;background:rgba(14,18,26,.8);z-index:90;display:flex;align-items:center;justify-content:center;cursor:zoom-out';
+    z.innerHTML = '<div style="display:flex;flex-direction:column;gap:8px;align-items:center">'
+      + '<div style="color:#e8eaee;font-size:12.5px;font-weight:600">' + title + '<span style="font-weight:400;color:#9aa3b0;margin-left:10px">点任意处关闭</span></div>'
+      + '<img src="' + src + '?t=' + Date.now() + '" style="max-width:84vw;max-height:82vh;border-radius:12px;display:block;background:#fff"></div>';
+    z.addEventListener('click', function(){ z.remove(); });
+    document.body.appendChild(z);
+  }
+  /* 复制图片到剪贴板（2026-11-17 用户令「图片能不能也直接搞个复制按键」）：
+     同源图 → canvas 转 PNG → navigator.clipboard.write。 */
+  function copyImage(src, tone){
+    var im = new Image();
+    im.onload = function(){
+      try {
+        var c = document.createElement('canvas');
+        c.width = im.naturalWidth; c.height = im.naturalHeight;
+        c.getContext('2d').drawImage(im, 0, 0);
+        c.toBlob(function(bl){
+          navigator.clipboard.write([new ClipboardItem({'image/png': bl})]).then(function(){
+            msg(tone, '图片已复制');
+          }, function(){ _imgclipFallback(src, tone, '复制失败（剪贴板写入被拒）'); });
+        }, 'image/png');
+      } catch(e){ msg(tone, '✗ ' + (e.message || e), true); }
+    };
+    im.onerror = function(){ msg(tone, '图片加载失败，复制没成', true); };
+    im.src = src + '?t=' + Date.now();
+  }
+  /* 2026-12-01 Mac 修复：WKWebView 里 navigator.clipboard.write 也可能被拒（无授权
+     UI），单张复制改兜底走后端 /api/imgclip 单图模式（Mac 写 PNG 数据进剪贴板）。
+     只在 Mac 兜底，Win 上 clipboard.write 正常就不绕后端。 */
+  function _imgclipFallback(src, tone, failMsg){
+    if (navigator.userAgent.indexOf('Macintosh') < 0){ msg(tone, failMsg || '复制失败', true); return; }
+    fetch('/api/imgclip', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({urls: [src]})
+    }).then(function(r){ return r.json(); }).then(function(j){
+      if (j && j.ok) msg(tone, '图片已复制');
+      else msg(tone, '✗ ' + ((j && j.msg) || failMsg || '复制失败'), true);
+    }).catch(function(e){ msg(tone, '✗ ' + (e.message || e), true); });
+  }
+  /* 复制四张图 = 四个文件进系统剪贴板（2026-11-17 用户令「我要复制的是四张不是四张
+     拼在一起的」）：不再拼 2×2，前端把栏内四张图的地址 POST 给 /api/imgclip，
+     后端解析成本地文件以 CF_HDROP（文件列表）放剪贴板——闲鱼粘贴一次就是四张独立图。 */
+  function copyImages4(gridId, tone){
+    var g = wrap.querySelector('#bao_grid_' + gridId);
+    var imgs = g ? Array.prototype.slice.call(g.querySelectorAll('img')) : [];
+    imgs = imgs.filter(function(im){ return im.complete && im.naturalWidth; });
+    if (imgs.length < 4){ msg(tone, '四张图还没齐，等生成完再复制', true); return; }
+    var urls = imgs.slice(0, 4).map(function(im){
+      return (im.getAttribute('src') || '').split('?')[0];
+    }).filter(Boolean);
+    fetch('/api/imgclip', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({urls: urls})
+    }).then(function(r){ return r.json(); }).then(function(j){
+      if (j && j.ok) msg(tone, '四张图已复制（独立四张），去闲鱼 Ctrl+V 一次贴四张');
+      else msg(tone, '✗ ' + ((j && j.msg) || '复制失败'), true);
+    }).catch(function(e){ msg(tone, '✗ ' + (e.message || e), true); });
+  }
+  /* 2026-11-17 用户令：图片单击开大图、双击重出这张。单击延时 260ms 去抖，
+     双击先取消掉那次延时的 zoom 再走重出；无 regen 的格子单击照旧立刻开。
+     格子右上角「复制」钮 = 复制这张图到剪贴板（点击/双击都不冒泡）。 */
+  function cell(grid, src, badge, label, title, onclick, regen){
+    var d = document.createElement('div');
+    d.style.cssText = 'position:relative;width:100%;height:100%;background:#f7f8fa;border:1px solid #eceef2;border-radius:10px;overflow:hidden;cursor:zoom-in';
+    d.title = title + '（单击看大图' + (regen ? '，双击重出这张' : '') + '）';
+    var b = document.createElement('div');
+    b.textContent = badge;
+    b.style.cssText = 'position:absolute;left:6px;top:6px;z-index:2;min-width:20px;height:20px;padding:0 5px;border-radius:6px;background:' + (grid === 's' ? '#b45309' : '#1d4ed8') + ';color:#fff;font-size:11.5px;font-weight:700;line-height:20px;text-align:center;box-shadow:0 1px 3px rgba(0,0,0,.25)';
+    d.appendChild(b);
+    var miss = document.createElement('div');
+    miss.textContent = '未生成';
+    miss.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:11px;color:#b4b9c2';
+    d.appendChild(miss);
+    var im = document.createElement('img');
+    im.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none';
+    im.onload = function(){ miss.style.display = 'none'; im.style.display = 'block'; };
+    im.onerror = function(){ im.style.display = 'none'; miss.style.display = 'flex'; };
+    im.src = src + '?t=' + Date.now();
+    d.appendChild(im);
+    var cap = document.createElement('div');
+    cap.textContent = label;
+    cap.style.cssText = 'position:absolute;left:0;right:0;bottom:0;padding:3px 0;background:linear-gradient(transparent,rgba(0,0,0,.55));color:#fff;font-size:10.5px;text-align:center;letter-spacing:.5px';
+    d.appendChild(cap);
+    d.addEventListener('click', function(){
+      if (!regen){ onclick(); return; }
+      if (d._zt) return;   /* 已挂起一次单击，等双击判定 */
+      d._zt = setTimeout(function(){ d._zt = null; onclick(); }, 260);
+    });
+    if (regen) d.addEventListener('dblclick', function(){
+      if (d._zt){ clearTimeout(d._zt); d._zt = null; }
+      regen();
+    });
+    return d;
+  }
+  /* 卡片宽度贴住缩略图（2026-11-04 用户令「要婷窗那种布局」）：
+     按卡片可用高度算出格子边长 → 反推网格宽 → 卡宽=网格宽+内边距，杜绝两侧白边。
+     2026-11-05 Mac 修复（用户截图实锤）：原来用 grid-template-columns:repeat(2,max-content)
+     + 格子 aspect-ratio:1/1，WebKit 这类格子的「最大内容宽度」贡献算成 0（列只剩 2px 边框），
+     四个格子全叠在一起互相盖住，画面上只剩第 2、4 张。改成由这里直接给出像素列宽/行高，
+     Chromium 与 WebKit 结果完全一致。 */
+  function fitGrid(){
+    /* 2026-11-17 三列版式：k/k2/s 三个网格取同一格宽；图片包胶囊后，
+       高度扣减 = 胶囊外壳 22（padding20+边框2），宽度扣减 = 列内边距 28 + 胶囊 22。 */
+    var tones = ['k', 'k2', 's'], cell = 0, card0 = null;
+    for (var i = 0; i < tones.length; i++){
+      var c0 = document.getElementById('bao_card_' + tones[i]);
+      if (!c0) continue;
+      if (!card0) card0 = c0;
+      var availH0 = c0.clientHeight - 54;   /* 2026-11-27 面板栏头（列名+重出图钮）占位 */
+      if (availH0 < 100) return;
+      var cc0 = Math.floor((availH0 - 6) / 2);
+      if (!cell || cc0 < cell) cell = cc0; /* 三个网格取小的，宽度才对得齐 */
+    }
+    if (!card0) return;
+    var maxByWidth = Math.floor((card0.parentElement.clientWidth - 28 - 22 - 6) / 2);
+    if (cell > maxByWidth) cell = maxByWidth;
+    if (cell < 60) cell = 60;
+    var w = cell * 2 + 6;
+    tones.forEach(function(t){
+      var card = document.getElementById('bao_card_' + t);
+      var cap = document.getElementById('bao_cap_' + t);
+      var g = wrap.querySelector('#bao_grid_' + t);
+      if (!card || !cap || !g) return;
+      g.style.gridTemplateColumns = 'repeat(2,' + cell + 'px)';
+      g.style.gridTemplateRows = 'repeat(2,' + cell + 'px)';
+      g.style.width = w + 'px';
+      cap.style.width = (w + 22) + 'px';
+      card.style.width = Math.min(w + 22, card.parentElement.clientWidth) + 'px';
+      card.style.marginLeft = 'auto'; card.style.marginRight = 'auto';  /* 卡比列窄时居中 */
+    });
+  }
+  function refit(){ fitGrid(); requestAnimationFrame(fitGrid); }  /* 卡宽变了标题行可能换行，再校一次 */
+  window.addEventListener('resize', refit);
+  /* 蓝底单张重出（2026-11-17 宝套图双击）：/api/kitone 后台 jobman，轮询完重画 */
+  function regenKOne(nn){
+    msg('k', '第' + nn + '张重出中…');
+    fetch('/api/kitone?model=' + encodeURIComponent(k) + '&n=' + nn)
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        if (!j || !j.ok){ msg('k', (j && j.msg) || '重出失败', true); return; }
+        T(pollJob(j.key || ('kitone:' + k + ':' + nn), function(res){
+          if (!res || !res.ok){ msg('k', '✗ ' + ((res && res.msg) || '重出失败'), true); return; }
+          msg('k', '第' + nn + '张已重出'); showK();
+        }, function(err){ msg('k', '✗ ' + (err.message || err), true); }));
+      })
+      .catch(function(e){ msg('k', '✗ ' + (e.message || e), true); });
+  }
+  function showK(){
+    /* 2026-11-17 三列版式：第三列（文案三）是科科的复制——蓝底网格渲染到 k/k2 两份 */
+    ['k', 'k2'].forEach(function(tid){
+      var g = wrap.querySelector('#bao_grid_' + tid); if (!g) return;
+      g.innerHTML = '';
+      for (var n = 1; n <= 4; n++){
+        (function(nn){
+          /* 2026-11-26 用户令「这个可以不要了」：上传主图虚线格撤了——上传/选图
+             统一走选图面板（栏头「选图」键随时重开，面板里每槽自带上传）。 */
+          g.appendChild(cell('k', kImg(nn), nn, KLAB[nn], KLAB[nn],
+            function(){ zoom(kImg(nn), KLAB[nn]); },
+            function(){ regenKOne(nn); }));
+        })(n);
+      }
+    });
+    refit();
+  }
+  /* ================= 选图面板（2026-11-26 用户令「AI选图跟代码选图全部删除，
+     下载完了就全部铺出来我来选主图跟尺寸图，那个没有我就会自己上传」） =================
+     蓝底生成返回 need_pick（缺主图/缺尺寸图）→ 面板铺出抓到的全部候选图
+     （/api/kitcands 清单，/api/kitimg 直读本地+云端兜底），点图上的按钮选主图/
+     尺寸图（/api/kitpick 即时落盘成手选覆盖），没有合适的每槽自带上传键；
+     选完「出图」= pickdone=1 接力渲染不重抓。 */
+  var pickPanel = null;
+  function pickClose(){ if (pickPanel){ pickPanel.remove(); pickPanel = null; } }
+  function pickImgUrl(p){
+    return '/api/kitimg/' + encodeURIComponent(k) + '/' +
+      String(p || '').split('/').map(encodeURIComponent).join('/');
+  }
+  /* 2026-11-26 用户令「单击打开大图显示，然后再这里接一个设主图按键」：
+     点卡=先开大图看清细节，大图底部一键「设为主图/设为尺寸图」落定；
+     点空白处关闭，点按键=落定并关。单击选图的旧口径作废。 */
+  function pickZoom(p, cap, onPick){
+    var old = document.getElementById('pick_zoom'); if (old) old.remove();
+    var z = document.createElement('div'); z.id = 'pick_zoom';
+    z.style.cssText = 'position:fixed;inset:0;background:rgba(14,18,26,.82);z-index:99999;display:flex;align-items:center;justify-content:center;cursor:zoom-out';
+    z.innerHTML = '<div style="display:flex;flex-direction:column;gap:10px;align-items:center">'
+      + '<div style="color:#e8eaee;font-size:12.5px;font-weight:600">' + esc(cap) + '<span style="font-weight:400;color:#9aa3b0;margin-left:10px">点空白处关闭</span></div>'
+      + '<img src="' + pickImgUrl(p) + '?t=' + Date.now() + '" style="max-width:88vw;max-height:76vh;border-radius:12px;display:block;background:#fff">'
+      + (onPick
+        ? '<div style="display:flex;gap:10px">'
+          + '<button data-zk="main" style="border:0;background:#1d4ed8;color:#fff;border-radius:9px;padding:9px 22px;font-size:13px;font-weight:700;cursor:pointer">✓ 设为主图</button>'
+          + '<button data-zk="size" style="border:1px solid #b98f1f;background:#fdf6e3;color:#8a6a10;border-radius:9px;padding:9px 18px;font-size:13px;font-weight:600;cursor:pointer">设为尺寸图</button>'
+          + '<button data-zk="size2" title="双机型号的第二张尺寸图，两张自动合并" style="border:1px solid #c99b2e;background:#fffaf0;color:#a16207;border-radius:9px;padding:9px 18px;font-size:13px;font-weight:600;cursor:pointer">设为尺寸图2</button>'
+          + '</div>'
+        : '')
+      + '</div>';
+    z.addEventListener('click', function(ev){
+      var b = ev.target.closest ? ev.target.closest('button[data-zk]') : null;
+      z.remove();
+      if (b && onPick) onPick(b.getAttribute('data-zk'));
+    });
+    document.body.appendChild(z);
+  }
+  function pickSlotHtml(kind, cur, label, color){
+    var has = !!cur;
+    return '<div style="width:112px;height:84px;flex:none;background:#f6f8fb;border-radius:8px;overflow:hidden;display:flex;align-items:center;justify-content:center">'
+      + (has ? '<img src="' + pickImgUrl(cur) + '?t=' + Date.now() + '" style="max-width:100%;max-height:100%;object-fit:contain">'
+             : '<span style="color:#aab2c0;font-size:11px">未选</span>')
+      + '</div>'
+      + '<div style="flex:1;min-width:0">'
+      + '<div style="font-size:12.5px;font-weight:600;color:' + color + '">' + label + (has ? ' · 已定' : ' · 待选') + '</div>'
+      + '<div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">'
+      + '<button id="pick_up_' + kind + '" style="border:1px solid ' + color + ';background:#fff;color:' + color + ';border-radius:7px;padding:4px 10px;font-size:11.5px;cursor:pointer">上传</button>'
+      + '</div></div>';
+  }
+  function openPickPanel(missing, note){
+    pickClose();
+    var ov = document.createElement('div');
+    ov.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.5);z-index:99990;display:flex;align-items:center;justify-content:center';
+    var pan = document.createElement('div');
+    pan.style.cssText = 'background:#fff;border-radius:14px;width:min(980px,94vw);max-height:88vh;display:flex;flex-direction:column;box-shadow:0 18px 60px rgba(0,0,0,.35);overflow:hidden';
+    pan.innerHTML =
+      '<div style="padding:14px 18px 10px;border-bottom:1px solid #eef1f6;display:flex;align-items:center;gap:10px">'
+      + '<b style="font-size:15px;color:#1a2230">选图 · ' + esc(k) + '</b>'
+      + '<span style="color:#8a929e;font-size:12px">抓到的图全在这——点图看大图，大图里一键「设为主图/设为尺寸图/设为尺寸图2」；没有合适的直接上传。</span>'
+      + '<span style="flex:1"></span>'
+      + '<button id="pick_x" style="border:0;background:#f1f3f8;border-radius:8px;padding:6px 12px;font-size:12.5px;cursor:pointer;color:#5a6472">收起</button></div>'
+      + '<div style="display:flex;gap:12px;padding:12px 18px 6px">'
+      + '<div id="pick_slot_main" style="flex:1;display:flex;align-items:center;gap:10px;border:1.5px dashed #5b8def;border-radius:10px;padding:10px"></div>'
+      + '<div id="pick_slot_size" style="flex:1;display:flex;align-items:center;gap:10px;border:1.5px dashed #d4b34a;border-radius:10px;padding:10px"></div>'
+      + '<div id="pick_slot_size2" style="flex:1;display:flex;align-items:center;gap:10px;border:1.5px dashed #c99b2e;border-radius:10px;padding:10px"></div>'
+      + '</div>'
+      + '<div id="pick_grid" style="flex:1;overflow:auto;padding:8px 18px 6px;display:flex;flex-wrap:wrap;gap:10px;align-content:flex-start"></div>'
+      + '<div style="padding:12px 18px;border-top:1px solid #eef1f6;display:flex;gap:10px;align-items:center">'
+      + '<button id="pick_skip" title="关掉面板，这次不出图；已选的图保留，随时点栏头「选图」回来继续" style="border:1px solid #cbd3e0;background:#fff;color:#5a6472;border-radius:9px;padding:8px 14px;font-size:12.5px;cursor:pointer">不出了</button>'
+      + '<span id="pick_tip" style="color:#8a929e;font-size:12px;flex:1">' + esc(note || '') + '</span>'
+      + '<button id="pick_nosize" style="border:1px solid #cbd3e0;background:#fff;border-radius:9px;padding:8px 14px;font-size:12.5px;cursor:pointer;color:#5a6472">没尺寸图？自动画</button>'
+      + '<button id="pick_go" style="border:0;background:#1d4ed8;color:#fff;border-radius:9px;padding:8px 20px;font-size:13px;font-weight:600;cursor:pointer">出图</button></div>';
+    ov.appendChild(pan);
+    document.body.appendChild(ov);
+    pickPanel = ov;
+    /* 2026-11-26 用户铁律「我没选完图不能关」：主图/尺寸图没定齐时「收起」禁用
+       （点了只提示不关），面板只能被「出图」关掉——出图=选完了。openPickPanel
+       先按 missing 置初始态，refresh 拿到 cur 后 paintSlots 里实时更新。 */
+    var _cur = { main: null, size: null, size2: null };
+    var _bx = ov.querySelector('#pick_x');
+    function _paintX(){
+      /* 不用 disabled——disabled 按钮不派发 click，点了没反应用户会懵；
+         视觉禁用（灰+not-allowed）+ 点击给铁律提示。 */
+      var ready = !!(_cur.main && _cur.size);
+      _bx.textContent = ready ? '收起' : '选完才能收起';
+      _bx.style.cursor = ready ? 'pointer' : 'not-allowed';
+      _bx.style.opacity = ready ? '1' : '.55';
+    }
+    if (missing && missing.length){ _paintX(); }
+    _bx.onclick = function(){
+      if (!(_cur.main && _cur.size)){
+        tip.textContent = '铁律：主图/尺寸图还没选完，面板不能关——点大图选定；实在没有尺寸图点「没尺寸图？自动画」';
+        return;
+      }
+      pickClose();
+    };
+    /* 2026-11-26 用户令「要有一个我可以关掉的按键，就是直接不出了」：显式放弃出口——
+       任何时候可点，关面板不出图；已选手选图保留（_manual_overrides 在盘上），栏头「选图」可回 */ 
+    ov.querySelector('#pick_skip').onclick = function(){ pickClose(); };
+    /* 2026-11-26 用户令「还没选呢怎么可以关掉」：点面板外面不再关——手滑碰一下
+       就全没了太伤，只认「收起」键和「出图」（出图/无尺寸图出图在 launch 里 pickClose）。 */
+    var grid = ov.querySelector('#pick_grid');
+    var tip = ov.querySelector('#pick_tip');
+
+    function pickGoUrl(skip){ return '/api/kitset?model=' + encodeURIComponent(k) + '&pickdone=1' + (skip ? '&skipsize=1' : '') + '&bg=1'; }
+    function launch(skip){
+      /* 2026-12-01 用户报「点击出图没反应」实锤：上一轮生成还挂着（kGen=true）时
+         这里原来静默 return——面板不关、不提示、按钮也不变，用户看起来就是死键。
+         现在当面说清楚。 */
+      if (kGen){
+        tip.textContent = '科科上一轮还在生成中——等左上角那个任务跑完（或点「⏳ 任务」看进度）再点「出图」';
+        msg('k', '科科已在生成中…（选图面板的「出图」没启动就是被它挡住了）');
+        return;
+      }
+      kGen = true; setCancelVis('k', true); clearFail('k');
+      pickClose();
+      msg('k', '选图完成，开始出图…');
+      var tried = 0;
+      (function go(){
+        fetch(pickGoUrl(skip)).then(function(r){ return r.json(); }).then(function(j){
+          if (j && j.busy){ watchK(null, function(){ chainAfterK(); }); return; }
+          if (!j || !j.ok){ throw new Error((j && j.msg) || '启动失败'); }
+          watchK(null, function(){ chainAfterK(); });
+        }).catch(function(err){
+          if (tried++ < 1){ setTimeout(go, 1500); return; }
+          kGen = false; setCancelVis('k', false);
+          failMsg('k', new Error('出图启动失败：' + (err.message || err)));
+        });
+      })();
+    }
+    function paintSlots(cur){
+      _cur.main = cur.main || null;
+      _cur.size = cur.size || null;
+      _cur.size2 = cur.size2 || null;
+      _paintX();
+      ov.querySelector('#pick_slot_main').innerHTML = pickSlotHtml('main', cur.main, '主图', '#1d4ed8');
+      ov.querySelector('#pick_slot_size').innerHTML = pickSlotHtml('size', cur.size, '尺寸图', '#8a6a10');
+      /* 2026-11-27 用户令：双机型号（如 KF70/200 一套含两台）选两张尺寸图，出图自动合并成一张 */
+      ov.querySelector('#pick_slot_size2').innerHTML = pickSlotHtml('size2', cur.size2, '尺寸图2（可选·两张自动合并）', '#a16207');
+      ov.querySelector('#pick_up_main').onclick = function(){ pickUpload('main'); };
+      ov.querySelector('#pick_up_size').onclick = function(){ pickUpload('size'); };
+      ov.querySelector('#pick_up_size2').onclick = function(){ pickUpload('size2'); };
+    }
+    function refresh(){
+      fetch('/api/kitcands?model=' + encodeURIComponent(k), {cache:'no-store'})
+        .then(function(r){ return r.json(); })
+        .then(function(j){
+          if (!j || !j.ok) throw new Error((j && j.msg) || '清单读取失败');
+          paintSlots(j.cur || {});
+          var items = j.items || [];
+          var cur = j.cur || {};
+          tip.textContent = '候选 ' + items.length + ' 张' + (cur.main ? '' : ' · 主图待选') + (cur.size ? '' : ' · 尺寸图待选（实在没有就点「没尺寸图？自动画」，画好照样印三围）') + (cur.size2 ? '' : ' · 尺寸图2 可选（双机型号再选一张，出图自动合并）');
+          grid.innerHTML = '';
+          if (!items.length){
+            grid.innerHTML = '<div style="width:100%;padding:40px 0;text-align:center;color:#8a929e;font-size:13px">没有抓到候选图——直接用上面的「上传」塞主图/尺寸图</div>';
+            return;
+          }
+          /* 2026-11-26 二修（用户令「我看不到完整的图怎么选啊，肯定是我点击那个就是那个啊」）：
+             ①布局 grid→flex-wrap——Playwright 实锤 #pick_grid 的 overflow:auto + flex 压高
+             会把 grid 行轨均分容器高度（我机每行 152px、用户 65 张 13 行每行 ~40px），
+             卡片 overflow:hidden 裁掉来源行和按钮=「哪里能选图」；flex-wrap 行高永远
+             跟内容走，绝不压缩。②大图 3 列（210px 图箱 contain 完整可见）。
+             ③点图=设为主图（用户口径「我点击那个就是那个」）；尺寸图走卡右下「设尺寸图」
+             钮；已选卡描边+角标。 */
+          items.forEach(function(it){
+            var isMain = cur.main === it.p, isSize = cur.size === it.p;
+            var d = document.createElement('div');
+            d.style.cssText = 'position:relative;flex:0 0 calc(33.333% - 10px);border:2px solid '
+              + (isMain ? '#16a34a' : (isSize ? '#d4b34a' : '#e7ebf2'))
+              + ';border-radius:10px;overflow:hidden;background:#fbfcfe;cursor:pointer';
+            /* 2026-11-26 用户令「不告诉我哪些是哪个网站抓取的」：来源上彩色角标
+               （右上角，官网蓝/说明书青/欣盛橙/中关村紫/其他灰），一眼分清来源 */
+            var _sc = ({'官网': '#1d4ed8', '说明书': '#0f766e', '欣盛': '#b45309', '中关村': '#6d28d9'})[it.src] || '#64748b';
+            d.innerHTML =
+              '<div style="height:210px;background:#fff;display:flex;align-items:center;justify-content:center;position:relative">'
+              + '<img loading="lazy" src="' + pickImgUrl(it.p) + '" style="max-width:100%;max-height:206px;object-fit:contain">'
+              + '<b style="position:absolute;top:6px;right:6px;background:' + _sc + ';color:#fff;border-radius:6px;padding:2px 8px;font-size:11px;font-weight:700;box-shadow:0 1px 3px rgba(0,0,0,.25)">' + esc(it.src) + '</b>'
+              + '</div>'
+              + '<div style="padding:6px 10px 8px;display:flex;align-items:center;gap:8px">'
+              + '<span style="color:#6a7382;font-size:10.5px;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + esc(it.p) + '">' + it.w + '×' + it.h + ' · 点击看大图</span>'
+              + '<button data-k="size" style="flex:none;border:1px solid #b98f1f;background:#fdf6e3;color:#8a6a10;border-radius:7px;padding:3px 10px;font-size:11px;cursor:pointer">设尺寸图</button>'
+              + '</div>';
+            if (isMain || isSize){
+              var tag = document.createElement('div');
+              tag.textContent = isMain ? '✓ 已定主图' : '✓ 已定尺寸图';
+              tag.style.cssText = 'position:absolute;top:6px;left:6px;background:'
+                + (isMain ? '#16a34a' : '#d4b34a') + ';color:#fff;border-radius:6px;padding:2px 8px;font-size:10.5px;font-weight:600';
+              d.appendChild(tag);
+            }
+            function pickOne(kind, btn){
+              if (btn){ btn.disabled = true; btn.textContent = '…'; }
+              fetch('/api/kitpick', {method:'POST', headers:{'Content-Type':'application/json'},
+                body: JSON.stringify({model:k, kind:kind, p:it.p})})
+                .then(function(r){ return r.json(); })
+                .then(function(j2){
+                  if (!j2 || !j2.ok) throw new Error((j2 && j2.msg) || '落盘失败');
+                  refresh();
+                })
+                .catch(function(e){
+                  if (btn){ btn.disabled = false; btn.textContent = '设尺寸图'; }
+                  tip.textContent = '✗ ' + (e.message || e);
+                });
+            }
+            d.addEventListener('click', function(){ pickZoom(it.p, it.src + ' · ' + it.w + '×' + it.h, function(kind){ pickOne(kind); }); });
+            var bsz = d.querySelector('button[data-k="size"]');
+            bsz.addEventListener('click', function(ev){ ev.stopPropagation(); pickOne('size', bsz); });
+            grid.appendChild(d);
+          });
+        })
+        .catch(function(e){ tip.textContent = '✗ ' + (e.message || e); });
+    }
+    function pickUpload(kind){
+      var inp = wrap._pickUpInp;
+      if (!inp){
+        inp = document.createElement('input');
+        inp.type = 'file'; inp.accept = 'image/*'; inp.style.display = 'none';
+        wrap.appendChild(inp);
+        wrap._pickUpInp = inp;
+      }
+      inp.onchange = function(){
+        var f = inp.files && inp.files[0];
+        if (!f) return;
+        tip.textContent = '上传中…';
+        var rd = new FileReader();
+        rd.onload = function(){
+          fetch('/api/kitmain', {method:'POST', headers:{'Content-Type':'application/json'},
+            body: JSON.stringify({model:k, data:rd.result, kind: kind === 'main' ? 'main' : 'size'})})
+            .then(function(r){ return r.json(); })
+            .then(function(j){
+              if (!j || !j.ok) throw new Error((j && j.msg) || '上传失败');
+              K_MISS = false;
+              refresh();
+            })
+            .catch(function(e){ tip.textContent = '✗ 上传失败：' + (e.message || e); });
+        };
+        rd.readAsDataURL(f);
+      };
+      inp.click();
+    }
+    ov.querySelector('#pick_go').onclick = function(){
+      /* 尺寸图没选时先确认一次，防误点（铁律：宽高深要印卡底，缺尺寸图走手绘）
+         2026-12-01：补按钮 busy 态——检查期间按钮变「检查中…」，不再像没反应 */
+      var _go = this;
+      _go.disabled = true; _go.textContent = '检查中…';
+      var _restore = function(){ _go.disabled = false; _go.textContent = '出图'; };
+      fetch('/api/kitcands?model=' + encodeURIComponent(k), {cache:'no-store'})
+        .then(function(r){ return r.json(); })
+        .then(function(j){
+          _restore();
+          var cur = (j && j.cur) || {};
+          if (!cur.main){ tip.textContent = '先选主图（或点「上传」塞一张）再出图'; return; }
+          if (!cur.size){
+            tip.textContent = '';
+            launch(true);      /* 尺寸图没选 → 按「无尺寸图出图」处理（img4 走手绘线稿） */
+            return;
+          }
+          launch(false);
+        })
+        .catch(function(){ _restore(); launch(false); });
+    };
+    ov.querySelector('#pick_nosize').onclick = function(){ launch(true); };
+    refresh();
+  }
+  /* 科科好 → 东星斑 → 文案三（2026-11-23 用户令「生成顺序是文案科科好了再到东星斑
+     再到文案三；图也是科科生成好了主图尺寸都选好了，东星斑和文案三直接用」） */
+  var K_MISS = false;
+  function chainAfterK(){
+    genS(wrap.querySelector('[data-baogen="s"]'), function(){
+      loadXCopy(false);
+    });
+  }
+  /* 聚光单张重出（2026-11-17 双击）：/api/pubgen style=spot only=槽位号（文件名前缀数字），
+     走 pubwork 串行槽 + pollPub 轮询，完成重画（src 带 ?t= 自动破缓存） */
+  function regenSOne(f){
+    var sn = parseInt(String(f), 10) || 0;
+    if (!sn){ msg('s', '这张不认槽位号，不支持单张重出', true); return; }
+    msg('s', f + ' 重出中…');
+    fetch('/api/pubgen', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({model: k, style: 'spot', only: sn})})
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        if (!j || !j.ok){ msg('s', (j && j.msg) || '重出失败', true); return; }
+        pollPub(function(jb){
+          if (!jb.ok){ msg('s', '✗ 重出失败' + (jb && jb.err ? ('（' + jb.err + '）') : ''), true); return; }
+          msg('s', '已重出'); showS();
+        });
+      })
+      .catch(function(e){ msg('s', '✗ ' + (e.message || e), true); });
+  }
+  function showS(){
+    var g = wrap.querySelector('#bao_grid_s'); if (!g) return;
+    g.innerHTML = '';
+    /* 2026-11-23 用户令：上传入口放科科列（蓝底缺主图时），聚光列不再单设上传按键 */
+    if (!SFILES.length){
+      g.innerHTML = '<div style="grid-column:1/-1;color:#b4b9c2;font-size:12px;padding:18px 0">还没生成——点面板右上角「重新生成图」出一套<br><span style="font-size:11px;color:#c0c4cc">（有主图后科科出图，东星斑自动跟）</span></div>';
+      return;
+    }
+    SFILES.forEach(function(f, i){
+      var lb = SLAB[String(f).replace(/\.(jpg|jpeg|png)$/i, '')] || f;
+      g.appendChild(cell('s', sImg(f), i + 1, lb, lb,
+        function(){ zoom(sImg(f), lb); },
+        function(){ regenSOne(f); }));
+    });
+    refit();
+  }
+  /* ---------- 蓝底生成（jobman：kitset:<型号>，同老蓝底窗同接口） ---------- */
+  var kGen = false;
+  function watchK(btn, done, okMsg){
+    /* 2026-11-04：轮询句柄进 TIMERS（关窗即停）；完成时窗口已被关掉也无妨
+       （querySelector 返回 null 直接 return），重开窗会由 HEAD 探测/接管兜住 */
+    T(pollJob('kitset:' + k, function(res){
+      kGen = false;
+      _kcopyRun = false;
+      setCancelVis('k', false); clearFail('k');
+      if (btn){ btn.disabled = false; btn.textContent = '重新生成'; }
+      /* 2026-11-26 用户令「AI选图跟代码选图全部删除，下载完了就全部铺出来我来选」：
+         后端抓图完成返回 need_pick（缺主图/缺尺寸图）→ 开选图面板人工点选；
+         选完 pickdone=1 接力渲染，东星斑/文案三在选完出图后才接着跑。 */
+      if (res && res.need_pick){
+        msg('k', (res.msg || '抓图完成——请在选图面板点选主图和尺寸图') + '；面板关了点栏头「选图」重开');
+        showK();
+        openPickPanel(res.missing || [], res.msg || '');
+        return;
+      }
+      msg('k', res && res.cached ? '缓存秒出' : (okMsg || '✓ 科科四张图完成'));
+      /* 2026-11-24 用户问「怎么又要我上传」：生成中途开窗时 img_1 未出 → K_MISS=true，
+         之后 img_1 出来了窗口还停在「上传主图」（完成回调只重画不重判）。
+         完成回调重探一次 img_1 再画，图在就自动换回正常格子。 */
+      fetch(kImg(1), {cache: 'no-store'})
+        .then(function(r){ K_MISS = !r.ok; showK(); })
+        .catch(function(){ showK(); });
+      KB = res; renderKCopy(res);   // 蓝底跑完文案同步刷（2026-11-04 两套文案回归）
+      if (done) done();
+    }, function(err){
+      kGen = false;
+      _kcopyRun = false;
+      setCancelVis('k', false);
+      if (btn){ btn.disabled = false; btn.textContent = '重新生成'; }
+      failMsg('k', err);            // 2026-11-14：失败记档，重开窗不再自动重跑
+      /* 2026-11-25 用户令「蓝底都报错了，后面的两个文案怎么会接着跑呢」：链路改失败即停——
+         科科挂了不再自动接东星斑（聚光）/文案三，先把蓝底修好（塞图/重抓）再手动跑。 */
+    }, function(sec, st){
+      msg('k', ((st && st.prog) || '生成中…') + '（已 ' + sec + ' 秒）');
+    }));
+  }
+  /* 科科列「重新生成」（2026-11-25 用户令「重新生成只对文案有用，不用重新生成图片」）：
+     后端 copyonly=1 只重抓数据重算文案 + set.json 落盘，四张成片/水印/对账全跳过，
+     图零动作——图的重出只走图片卡右上角自己的「重新生成」键。 */
+  function genKCopy(btn){
+    if (kGen){ msg('k', '科科已在生成中…'); return; }
+    kGen = true;
+    _kcopyRun = true;
+    (function(){ var _pk = wrap.querySelector('#bao_prog_k'); if (_pk){ _pk.style.display = 'none'; _pk.innerHTML = ''; } PROG.k = []; })();
+    setCancelVis('k', true); clearFail('k');
+    if (btn){ btn.disabled = true; btn.textContent = '生成中…'; }
+    msg('k', '重出文案（图片不动）…');
+    var tried = 0;
+    (function go(){
+      fetch('/api/kitset?model=' + encodeURIComponent(k) + '&force=1&copyonly=1&bg=1')
+        .then(function(r){ return r.json(); })
+        .then(function(j){
+          if (j && j.busy){
+            msg('k', '检测到正在生成，接管进度…');
+            watchK(btn, null, '✓ 文案已重出（图片没动）');
+            return;
+          }
+          if (!j || !j.ok){ throw new Error((j && j.msg) || '启动失败'); }
+          watchK(btn, null, '✓ 文案已重出（图片没动）');
+        })
+        .catch(function(err){
+          if (tried++ < 1){ T(setTimeout(go, 1500)); return; }
+          kGen = false;
+          setCancelVis('k', false);
+          if (btn){ btn.disabled = false; btn.textContent = '重新生成'; }
+          failMsg('k', new Error('请求失败：' + err));
+        });
+    })();
+  }
+  function genK(force, btn, done){
+    if (kGen){ msg('k', '科科已在生成中…'); return; }
+    kGen = true;
+    setCancelVis('k', true); clearFail('k');
+    if (btn){ btn.disabled = true; btn.textContent = '生成中…'; }
+    var tried = 0;
+    (function go(){
+      fetch('/api/kitset?model=' + encodeURIComponent(k) + (force ? '&force=1' : '') + '&bg=1')
+        .then(function(r){ return r.json(); })
+        .then(function(j){
+          if (j && j.busy){
+            /* 2026-11-04 修「该型号已在生成中」误报（关窗重开实锤）：撞上在跑的
+               job 不当失败——直接接管轮询，跑完照常出图刷文案，串行链不断 */
+            msg('k', '检测到正在生成，接管进度…');
+            watchK(btn, done);
+            return;
+          }
+          if (!j || !j.ok){ throw new Error((j && j.msg) || '启动失败'); }
+          watchK(btn, done);
+        })
+        .catch(function(err){
+          if (tried++ < 1){ T(setTimeout(go, 1500)); return; }
+          kGen = false;
+          setCancelVis('k', false);
+          if (btn){ btn.disabled = false; btn.textContent = '重新生成'; }
+          failMsg('k', new Error('请求失败：' + err));
+        });
+    })();
+  }
+  /* ---------- 聚光生成（pubwork 串行槽：/api/pubwork → /api/pubgen style=spot） ---------- */
+  var sGen = false;
+  function pollPub(done){
+    var t = T(setInterval(function(){
+      fetch('/api/pubjob').then(function(r){ return r.json(); }).then(function(jb){
+        if (jb.running){ msg('s', '生成中…（' + jb.pct + '%）' + (jb.msg || '')); return; }
+        clearInterval(t);
+        done(jb);
+      }).catch(function(){});
+    }, 900));
+  }
+  function failS(btn, e){
+    sGen = false;
+    setCancelVis('s', false);
+    if (btn){ btn.disabled = false; btn.textContent = '重新生成'; }
+    failMsg('s', e);   /* 2026-11-14：失败记档，重开窗不再自动重跑；已取消灰显不红 */
+  }
+  function genS(btn, done){
+    if (sGen){ msg('s', '东星斑图片已在生成中…'); return; }
+    sGen = true;
+    setCancelVis('s', true); clearFail('s');
+    if (btn){ btn.disabled = true; btn.textContent = '生成中…'; }
+    var nQ = 0;   /* 撞锁排队次数（防两窗互抢死循环） */
+    function grabPub(){
+      msg('s', '正在准备素材…');
+      fetch('/api/pubwork?model=' + encodeURIComponent(k))
+        .then(function(r){ return r.json(); })
+        .then(function(j){
+          if (j && j.busy){
+            /* 2026-11-04 修「出都出来了还报错」：串行槽被占（多半是关窗前
+               自己提交的那单）不再当失败——等槽空了接着来 */
+            if (++nQ > 10){ throw new Error('素材槽一直被别的任务占着，稍后再试'); }
+            msg('s', '有任务在跑（' + (j.msg || '排队') + '），等它完…');
+            pollPub(function(){ grabPub(); });
+            return;
+          }
+          if (!j || !j.ok){ throw new Error((j && j.msg) || '素材准备失败'); }
+          if (j.started){
+            pollPub(function(jb){
+              if (!jb.ok){ failS(btn, new Error('素材抓取没成功' + (jb && jb.err ? '（' + jb.err + '）' : ''))); return; }
+              startGen();
+            });
+          } else startGen();
+        })
+        .catch(function(e){ failS(btn, e); });
+    }
+    function startGen(){
+      msg('s', '已开始，等 AI 出图…（首次 1-2 分钟）');
+      /* 2026-11-04 用户令：聚光首图大字=条目标题（如「海尔净水·厨下机HP-35」），
+         别拿官网页面标题自己编——条目名跟着卡片一起传给后端 */
+      var _it = itemOf(k);
+      fetch('/api/pubgen', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({model: k, style: 'spot', title: _it ? nameOf(_it) : ''})})
+        .then(function(r){ return r.json(); })
+        .then(function(j){
+          if (j && j.busy){
+            /* 撞锁（前一个窗口提交的同型号还在跑）：等它出图——图出来了直接
+               收工显示，不再重跑一遍；撞的是别的型号就等槽空了提交自己的 */
+            if (++nQ > 10){ throw new Error('生成槽一直被占，稍后再试'); }
+            msg('s', '有任务在跑，等它出图…');
+            pollPub(function(){
+              loadLib(function(){
+                if (SFILES.length){
+                  sGen = false;
+                  setCancelVis('s', false); clearFail('s');
+                  if (btn){ btn.disabled = false; btn.textContent = '重新生成'; }
+                  msg('s', '✓ 生成完成');
+                  if (done) done(true);
+                } else startGen();
+              });
+            });
+            return;
+          }
+          if (!j || !j.ok){ throw new Error((j && j.msg) || '启动失败'); }
+          pollPub(function(jb){
+            sGen = false;
+            setCancelVis('s', false);
+            if (btn){ btn.disabled = false; btn.textContent = '重新生成'; }
+            if (jb.ok){
+              clearFail('s');
+              msg('s', '✓ 生成完成');
+              loadLib();
+            } else if (String(jb.err || '').indexOf('已取消') >= 0){
+              msg('s', '已取消');
+            } else msg('s', '✗ ' + (jb.err || '聚光生成失败'), true);
+            if (done) done(jb && jb.ok);   /* 2026-11-23 串联：聚光收工（无论成败）放行文案三 */
+          });
+        })
+        .catch(function(e){ failS(btn, e); if (done) done(false); });
+    }
+    grabPub();
+  }
+  function loadLib(after){
+    fetch('/api/publib?model=' + encodeURIComponent(k))
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        SFILES = [];
+        if (j && j.ok && j.groups){
+          j.groups.forEach(function(g){
+            if (g.sub === '聚光'){
+              (g.files || []).forEach(function(rel){
+                var f = String(rel).replace(/^聚光\//, '');
+                if (f && SLAB[String(f).replace(/\.(jpg|jpeg|png)$/i, '')]) SFILES.push(f);
+              });
+            }
+          });
+        }
+        showS();
+        if (after) after();
+      })
+      .catch(function(){ showS(); if (after) after(); });
+  }
+  /* ---------- 文案栏（2026-11-04 用户令「宝的两套文案没了」）：
+     蓝底文案 = 蓝底套图的 标题三选一/卖点/售后（只读 set.json，绝不触发生成）；
+     聚光文案 = 聚光自己的文案（2026-11-14 用户选方案 A）：不再嵌写文案页——Pro 页是独立
+     功能，互不影响；聚光栏改成跟蓝底同款版面，读 /api/copy 的参数直给文案
+     （标题三选一 + 卖点一话一行 + 售后点选多版），分段式描述不再进聚光窗 ---------- */
+  var KB = null, sMounted = false;
+  /* 样机模式（2026-11-17 用户令）：栏头「样机」钮点亮后，该列文案里「全新机」
+     全替换成「样机」，再点切回。三列各自独立记忆。
+     2026-11-17 补（用户实锤「有些没改到」）：蓝底标题写的是「新机」、聚光还有
+     「全新」，按 全新机→全新→新机 顺序全链替换，别漏。 */
+  var MJD = {k: false, k2: false, s: false};
+  function _mjrep(t, on){
+    if (!on) return String(t || '');
+    var s = String(t || '');
+    s = s.split('全新机').join('样机');
+    s = s.split('全新').join('样机');
+    s = s.split('新机').join('样机');
+    return s;
+  }
+  /* 蓝底口径文案画法：科科列用；文案三列走 renderK2Copy（第三种文案，kind=x） */
+  /* 栏头「复制文案」钮用的整套文本（2026-11-17 用户令）：三个渲染函数各自存最新一份 */
+  var KCTXT = {k: '', s: '', k2: ''};
+  /* 点击文案处浮「✓ 已复制」小徽标（2026-11-17 用户令「点击文案复制」）：
+     fixed 定位跟鼠标走，1.1s 自灭——顶栏 msg 太远看不见，提示要出在手上。 */
+  function copyTipAt(x, y){
+    var t = document.createElement('div');
+    t.textContent = '✓ 已复制';
+    t.style.cssText = 'position:fixed;left:' + Math.max(60, x) + 'px;top:' + Math.max(8, y - 34) + 'px;'
+      + 'z-index:9999;background:#16a34a;color:#fff;border-radius:8px;padding:4px 12px;'
+      + 'font-size:12.5px;font-weight:700;box-shadow:0 2px 8px rgba(0,0,0,.25);'
+      + 'pointer-events:none;transform:translateX(-50%)';
+    document.body.appendChild(t);
+    setTimeout(function(){ t.remove(); }, 1100);
+  }
+  /* 2026-11-27 用户令：重新生成文案开关收进文案卡片标题行右侧（截图红框位置） */
+  function _regenBtnHtml(){
+    return '<button class="bao_regen" title="AI 重写这套文案（标题/卖点/售后），图片不动"'
+      + ' style="flex:0 0 auto;border:1px solid #e2e8f0;background:#fff;color:#64748b;border-radius:999px;padding:2px 9px;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap">↻ 重新生成文案</button>';
+  }
+  function _kpaint(bx, D, mj, done){
+    if (!bx) return;
+    if (!D || !D.ok){
+      bx.innerHTML = '<div style="color:#9a9ea6;font-size:12.5px;line-height:1.9">这台还没有蓝底文案——先出一次蓝底（栏头「重新生成」），标题/卖点/售后就有了。</div>';
+      bx.ondblclick = null;
+      return;
+    }
+    var KT = _mjrep((D.titles && D.titles.length) ? D.titles[0] : '', mj);
+    var PTS = _mjrep((D.points || []).join('\n') || '—', mj);
+    var KBR = String(D.brand || '').trim() || '海尔';
+    /* 售后三版定稿（2026-11-17 用户锁定）：科科=这版；东星斑/文案三各有各的措辞 */
+    var AF1 = _mjrep('全新机，官方全国联保。\n收货前记得验收，破损可拒收。\n想了解的随时找我聊。', mj);
+    bx.innerHTML = '<div style="border:1px solid #e3e8f0;background:#fbfcfe;border-radius:14px;padding:10px 12px">'
+      + '<div style="display:flex;align-items:flex-start;gap:8px">'
+      + (KT ? '<div style="flex:1;min-width:0;line-height:1.55;font-size:12.5px;font-weight:600;color:#1c1e22">' + esc(KT) + '</div>'
+            : '<div style="flex:1;min-width:0;color:#b42318;font-size:12px">标题还没生成出来</div>')
+      + _regenBtnHtml()
+      + '</div>'
+      + '<div style="height:10px"></div>'
+      + '<div style="font-size:12.5px;line-height:1.75;white-space:pre-line;color:#2a2d33">' + esc(PTS) + '</div>'
+      + '<div style="height:10px"></div>'
+      + '<div style="font-size:12.5px;line-height:1.7;white-space:pre-line;color:#2a2d33">' + esc(AF1) + '</div>'
+      + '</div>';
+    /* 2026-11-17 用户令「点击文案复制不是点复制按键」：单击文案胶囊整套复制，
+       鼠标处浮「✓ 已复制」；栏头「复制文案」钮照旧直复。 */
+    var _rbk = bx.querySelector('.bao_regen');
+    if (_rbk) _rbk.onclick = function(e){ e.stopPropagation(); genKCopy(_rbk); };
+    KCTXT.k = [KT, PTS === '—' ? '' : PTS, AF1].filter(Boolean).join('\n\n');
+    bx.onclick = function(e){
+      copySafe(KCTXT.k, function(){
+        msg('k', (done || '整套文案已复制') + (mj ? '（样机版）' : ''));
+        copyTipAt(e.clientX, e.clientY);
+      });
+    };
+  }
+  function renderKCopy(D){ _kpaint(wrap.querySelector('#bao_cpy_k'), D, MJD.k); }
+  /* 文案三 = 第三种文案（2026-11-17 用户令「这个文案也是第三种文案」）：
+     kind=x 独立 AI 生成（卖家干货体，后端追加风格块），跟科科/聚光都不互为镜像；
+     样机模式/双击复制照旧独立。 */
+  var KBX = null;
+  function renderK2Copy(D){
+    var bx = wrap.querySelector('#bao_cpy_k2');
+    if (!bx) return;
+    if (!D || !D.ok){
+      bx.innerHTML = '<div style="color:#9a9ea6;font-size:12.5px;line-height:1.9">第三种文案还没生成——点栏头「重新生成」出一套。</div>';
+      bx.ondblclick = null;
+      return;
+    }
+    var KBR3 = String((D.brand || (KB && KB.brand) || '') + '').trim() || '海尔';
+    var KT = _mjrep((D.titles && D.titles.length) ? D.titles[0] : '', MJD.k2);
+    var PTS = _mjrep((D.points || []).join('\n') || '—', MJD.k2);
+    var AF1 = _mjrep('全新正品，官方联保。\n签收前先开箱检查，破损的可以拒收。\n有啥想问的尽管来聊。', MJD.k2);
+    bx.innerHTML = '<div style="border:1px solid #d7e7dd;background:#f6fbf8;border-radius:14px;padding:10px 12px">'
+      + '<div style="display:flex;align-items:flex-start;gap:8px">'
+      + (KT ? '<div style="flex:1;min-width:0;line-height:1.55;font-size:12.5px;font-weight:600;color:#1c1e22">' + esc(KT) + '</div>'
+            : '<div style="flex:1;min-width:0;color:#b42318;font-size:12px">标题还没生成出来</div>')
+      + _regenBtnHtml()
+      + '</div>'
+      + '<div style="height:10px"></div>'
+      + '<div style="font-size:12.5px;line-height:1.75;white-space:pre-line;color:#2a2d33">' + esc(PTS) + '</div>'
+      + '<div style="height:10px"></div>'
+      + '<div style="font-size:12.5px;line-height:1.7;white-space:pre-line;color:#2a2d33">' + esc(AF1) + '</div>'
+      + '</div>';
+    var _rbk2 = bx.querySelector('.bao_regen');
+    if (_rbk2) _rbk2.onclick = function(e){ e.stopPropagation(); loadXCopy(true); };
+    KCTXT.k2 = [KT, PTS === '—' ? '' : PTS, AF1].filter(Boolean).join('\n\n');
+    bx.onclick = function(e){
+      copySafe(KCTXT.k2, function(){
+        msg('k2', '文案三整套已复制' + (MJD.k2 ? '（样机版）' : ''));
+        copyTipAt(e.clientX, e.clientY);
+      });
+    };
+  }
+  function loadXCopy(force){
+    var bx = wrap.querySelector('#bao_cpy_k2');
+    if (!bx) return;
+    bx.innerHTML = '<div style="color:#475569;padding:20px 2px;font-size:12.5px">正在生成第三种文案…已 <b id="kx_secs">0</b> 秒</div>';
+    /* kind=x 独立任务键/独立缓存，跟聚光（kind=l）互不干扰 */
+    fetch('/api/copy?model=' + encodeURIComponent(k) + '&kind=x' + (force ? '&force=1' : '') + '&bg=1')
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        var m = (j && j.msg) || '';
+        if (!j || (!j.ok && m.indexOf('已在生成中') < 0)) throw new Error(m || '启动失败');
+        T(pollJob('copy:' + k + ':x', function(res){
+          if (!res || !res.ok) throw new Error((res && res.msg) || '生成失败');
+          KBX = res;
+          renderK2Copy(res);
+        }, function(err){
+          bx.innerHTML = '<div style="color:#b42318;font-size:12.5px;line-height:1.7">第三种文案没出来：' + esc(String(err.message || err)) + '<br>点栏头「重新生成」再试</div>';
+        }, function(sec){
+          var el = bx.querySelector('#kx_secs'); if (el) el.textContent = sec;
+        }));
+      })
+      .catch(function(e){
+        bx.innerHTML = '<div style="color:#b42318;font-size:12.5px;line-height:1.7">第三种文案没出来：' + esc(String(e.message || e)) + '<br>点栏头「重新生成」再试</div>';
+      });
+  }
+  function loadKCopy(){
+    fetch('/api/kitset?model=' + encodeURIComponent(k) + '&read=1')
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        KB = j;
+        renderKCopy(KB);
+        /* KB 后到：聚光栏已经用空卖点画过的话重画一遍（_scRes 里 points 空才补） */
+        if (_scRes && !(_scRes.points || []).length){
+          _scRes.points = (KB && KB.points) || [];
+          renderSCopy(_scRes);
+        }
+      })
+      .catch(function(){ renderKCopy(null); });
+  }
+  /* ---------- 聚光文案（2026-11-14 方案 A）：同款版面，参数直给口径，不碰 Pro 页 ---------- */
+  var SCPY = '#6d28d9', SCPY_BG = '#ede9fe', SCPY_BD = '#ddd6fe';
+  var _scRes = null;   /* 最近一次聚光文案数据（KB 后到时用它重画，补卖点兜底） */
+  function renderSCopy(D){
+    var box = wrap.querySelector('#bao_cpy_s');
+    if (!box) return;
+    var h = '';
+    /* 2026-11-17 用户令：单胶囊版面，段落空行分隔；样机模式 + 双击整套复制 */
+    var ST = _mjrep((D.titles && D.titles.length) ? D.titles[0] : '', MJD.s);
+    /* 卖点兜底（2026-11-17）：文案缓存那次生成只出了一半（titles/points 双空），
+       栏里就永远是「—」——缓存没卖点时退回蓝底 set.json 那份（KB），别晾着 */
+    var SCPTS = (D.points && D.points.length) ? D.points : ((KB && KB.points) || []);
+    var SA = _mjrep('官方全新机全国联保。\n到货先当面验一下，有破损直接拒收就行。\n有想问的，私信我就行。', MJD.s);
+    h += '<div style="border:1px solid ' + SCPY_BD + ';background:#faf9ff;border-radius:14px;padding:10px 12px">'
+      + '<div style="display:flex;align-items:flex-start;gap:8px">'
+      + (ST ? '<div style="flex:1;min-width:0;line-height:1.55;font-size:12.5px;font-weight:600;color:#1c1e22">' + esc(ST) + '</div>'
+            : '<div style="flex:1;min-width:0;color:#b42318;font-size:12px">标题还没生成出来</div>')
+      + _regenBtnHtml()
+      + '</div>'
+      + '<div style="height:10px"></div>'
+      + '<div style="font-size:12.5px;line-height:1.75;white-space:pre-line;color:#2a2d33">' + esc(_mjrep(SCPTS.join('\n') || '—', MJD.s)) + '</div>'
+      + '<div style="height:10px"></div>'
+      + '<div style="font-size:12.5px;line-height:1.7;white-space:pre-line;color:#2a2d33">' + esc(SA) + '</div>'
+      + '</div>';
+    box.innerHTML = h;
+    var _rbs = box.querySelector('.bao_regen');
+    if (_rbs) _rbs.onclick = function(e){ e.stopPropagation(); loadSCopy(true); };
+    KCTXT.s = [ST, _mjrep(SCPTS.join('\n') || '', MJD.s), SA].filter(Boolean).join('\n\n');
+    /* 2026-11-17 用户令：单击文案整套复制 + 浮标提示 */
+    box.onclick = function(e){
+      copySafe(KCTXT.s, function(){
+        msg('s', '整套文案已复制' + (MJD.s ? '（样机版）' : ''));
+        copyTipAt(e.clientX, e.clientY);
+      });
+    };
+  }
+  function loadSCopy(force){
+    var box = wrap.querySelector('#bao_cpy_s');
+    if (!box) return;
+    function paintErr(msg){
+      box.innerHTML = '<div style="color:#b42318;font-size:12.5px;line-height:1.7">聚光文案没出来：' + esc(msg)
+        + '<br><button id="sc_retry" style="margin-top:6px;border:1px solid ' + SCPY_BD + ';background:' + SCPY_BG + ';color:' + SCPY + ';border-radius:8px;padding:5px 14px;font-size:12px;cursor:pointer">重新生成</button></div>';
+      var rb = box.querySelector('#sc_retry');
+      if (rb) rb.onclick = function(){ loadSCopy(true); };
+    }
+    box.innerHTML = '<div style="color:#475569;padding:20px 2px;font-size:12.5px">正在生成聚光文案（参数直给口径）…已 <b id="sc_secs">0</b> 秒</div>';
+    /* kind=l 与写文案页共用同一份缓存与同一个任务键 → 不双跑爬虫；Pro 页正在跑时
+       接口会回「已在生成中」，那不是错误，接着轮询等它的结果就行 */
+    fetch('/api/copy?model=' + encodeURIComponent(k) + '&kind=l' + (force ? '&force=1' : '') + '&bg=1')
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        var m = (j && j.msg) || '';
+        if (!j || (!j.ok && m.indexOf('已在生成中') < 0)) throw new Error(m || '启动失败');
+        T(pollJob('copy:' + k + ':l', function(res){
+          if (!res || !res.ok) throw new Error((res && res.msg) || '生成失败');
+          _scRes = res;
+          renderSCopy(res);
+        }, function(err){
+          paintErr(String(err.message || err));
+        }, function(sec){
+          var el = box.querySelector('#sc_secs'); if (el) el.textContent = sec;
+        }));
+      })
+      .catch(function(e){
+        var m2 = String(e.message || e);
+        if (m2.indexOf('Failed to fetch') >= 0) m2 = '服务连接中断（软件可能重启过或开了第二个实例）——点重新生成再试';
+        paintErr(m2);
+      });
+  }
+  /* 2026-11-14 文案栏改左右两半后页签删除——旧 data-baocpy 切换逻辑一并下线 */
+  wrap.querySelectorAll('[data-baogen]').forEach(function(el){
+    el.addEventListener('click', function(){
+      /* 2026-11-25 用户令「重新生成只对文案有用，不用重新生成图片」：
+         科科=只重文案（copyonly，图不动）；东星斑=只重 kind=l 文案（原来是
+         genS 整套聚光图重出，实锤改掉）；文案三本来就走 loadXCopy(true)。 */
+      var _w = el.getAttribute('data-baogen');
+      if (_w === 'k') genKCopy(el);
+      else if (_w === 's') loadSCopy(true);
+      else genS(el);
+    });
+  });
+  wrap.querySelectorAll('[data-baoopen]').forEach(function(el){
+    el.addEventListener('click', function(){
+      if (el.getAttribute('data-baoopen') === 'k'){
+        fetch('/api/kitset?model=' + encodeURIComponent(k) + '&open=1');
+      } else {
+        fetch('/api/pubopen', {method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({model: k, sub: '聚光'})});
+      }
+    });
+  });
+  /* 栏头「选图」键（2026-11-26 用户令「还没选呢怎么可以关掉」）：面板随时可重开——
+     铺的是 /api/kitcands 现状，选没选过都照实画。 */
+  (function(){
+    var bp = wrap.querySelector('#bao_pick');
+    if (bp) bp.addEventListener('click', function(){
+      openPickPanel([], '手动打开——选完点「出图」，实在没合适的尺寸图点「没尺寸图？自动画」');
+    });
+  })();
+  /* 样机切换钮（2026-11-17 用户令）：点一下该列「全新机」全变「样机」，再点切回 */
+  [['mjd_k', 'k', '#1d4ed8', '#c7d2fe', '#eef2ff'],
+   ['mjd_s', 's', '#6d28d9', '#ddd6fe', '#f5f3ff'],
+   ['mjd_k2', 'k2', '#1d4ed8', '#c7d2fe', '#eef2ff']].forEach(function(p){
+    var b = wrap.querySelector('#' + p[0]);
+    if (!b) return;
+    b.onclick = function(){
+      MJD[p[1]] = !MJD[p[1]];
+      b.style.background = MJD[p[1]] ? p[2] : p[4];
+      b.style.color = MJD[p[1]] ? '#fff' : p[2];
+      b.style.borderColor = MJD[p[1]] ? p[2] : p[3];
+      b.textContent = MJD[p[1]] ? '样机中' : '样机';
+      if (p[1] === 's'){ if (_scRes) renderSCopy(_scRes); }
+      else if (p[1] === 'k2'){ if (KBX) renderK2Copy(KBX); }
+      else if (KB) renderKCopy(KB);
+    };
+  });
+  /* 复制图片钮（2026-11-17 用户令「我要的是四张复制，不是单张」）：
+     栏内四张拼成一张 2×2 进剪贴板；文案三的「重新生成」= 重出第三种文案。 */
+  [['cp4_k', 'k', '#1d4ed8', '#c7d2fe', '#eef2ff'],
+   ['cp4_s', 's', '#6d28d9', '#ddd6fe', '#f5f3ff'],
+   ['cp4_k2', 'k2', '#1d4ed8', '#c7d2fe', '#eef2ff']].forEach(function(p){
+    var b = wrap.querySelector('#' + p[0]);
+    if (!b) return;
+      b.onclick = function(){
+      b.textContent = '复制中…';
+      copyImages4(p[1], p[1]);
+      setTimeout(function(){ b.textContent = '复制图片'; }, 1500);
+    };
+  });
+  /* 复制文案钮（2026-11-17 用户令）：栏头一键整套复制，双击胶囊照旧。
+     文案三（k2）的状态提示也走 'k' 顶栏（与双击行为一致）。 */
+  [['cpk_k', 'k', 'k'], ['cpk_s', 's', 's'], ['cpk_k2', 'k2', 'k2']].forEach(function(p){
+    var b = wrap.querySelector('#' + p[0]);
+    if (!b) return;
+    b.onclick = function(){
+      var t = KCTXT[p[1]];
+      if (!t){ msg(p[2], '文案还没生成出来，等一下再点', true); return; }
+      copySafe(t, function(){
+        msg(p[2], '整套文案已复制');
+        /* 2026-11-17 用户令：复制到了要在按钮上看得见——按钮回弹「已复制」 */
+        b.textContent = '已复制';
+        setTimeout(function(){ b.textContent = '复制文案'; }, 1200);
+      });
+    };
+  });
+  var g3 = wrap.querySelector('#baogen3');
+  if (g3) g3.onclick = function(){ loadXCopy(true); };
+  /* 图片面板右上角「重新生成图」（2026-11-27 用户令）：科科/文案三=蓝底整套重渲染
+     （有快照走重渲染，文案不动）；东星斑=这一列整套 AI 重出。 */
+  [['bimg_k', 'k'], ['bimg_k2', 'k2'], ['bimg_s', 's']].forEach(function(p){
+    var b = wrap.querySelector('#' + p[0]);
+    if (!b) return;
+    b.onclick = function(){
+      if (p[1] === 's') genS(b); else genK(true, b);
+    };
+  });
+  showK();
+  loadKCopy();
+  /* 聚光文案开窗就开写（2026-11-04 用户令「文案也要一起写了啊，不要我点了再写」）：
+     走 /api/copy 参数直给口径，与 Pro 页共用同一份缓存/任务键（不双跑爬虫），
+     页签点击只切显示。Pro 页本身独立存在，这里不挂它、也不改它 */
+  sMounted = true;
+  loadSCopy(false);
+  /* 2026-11-23 用户令「文案科科好了再到东星斑再到文案三」：文案三不再开窗就抢跑，
+     等蓝底出图 + 聚光收工后再出（缓存齐全时直接出，见 loadLib 末尾）。 */
+  loadLib(function(){
+    /* 开窗自动补缺（跟婷窗同规矩）：蓝底缺→补蓝底，聚光缺→补聚光。
+       2026-11-04 用户令「跑一个就够了」：两套都缺时聚光等蓝底抓完再跑，
+       别两条爬虫同时爬同一台机器（后端也会等蓝底素材复用，双保险）。
+       2026-11-14 用户令「跑失败了再点进来又接着跑」：上次失败过的不再自动重跑——
+       提示「上次生成失败」，想跑点「重新生成」（点的时候自动清失败记录）。
+       2026-11-23：链路统一走 chainAfterK（科科→东星斑→文案三）。 */
+    var sNeed = !SFILES.length;
+    var kAuto = !failedBefore('k'), sAuto = !failedBefore('s');
+    function _sStart(){ chainAfterK(); }
+    try {
+      /* 2026-11-23 实锤：本服务没实现 do_HEAD，HEAD 一律 501 → 永远判「缺主图」，
+         图明明在却弹上传占位（C8U12G3 主图已传仍要上传）。改 GET 判存在。 */
+      fetch(kImg(1), {cache: 'no-store'}).then(function(r){
+        K_MISS = !r.ok;
+        if (!r.ok){
+          showK();          /* 缺主图 → 正常四格照画（上传/选图统一走选图面板） */
+          if (!kAuto){
+            msg('k', '上次生成失败——点「重新生成」再试；缺主图/尺寸图点栏头「选图」', true);
+            /* 2026-11-25 用户令：蓝底失败后东星斑/文案三也不再自动接跑（原「聚光不受
+               牵连」口径作废）——先把蓝底修好再整链重跑 */
+            return;
+          }
+          genK(false, wrap.querySelector('[data-baogen="k"]'), function(){
+            if (sNeed && sAuto) _sStart(); else loadXCopy(false);
+          });
+        } else if (sNeed){
+          if (!sAuto){ msg('s', '上次生成失败——点「重新生成」再试', true); loadXCopy(false); return; }
+          _sStart();
+        } else {
+          loadXCopy(false);
+        }
+      }).catch(function(){ if (sNeed && sAuto && !failedBefore('k')) _sStart(); else loadXCopy(false); });
+    } catch (e) { if (sNeed && sAuto && !failedBefore('k')) _sStart(); else loadXCopy(false); }
+    /* 2026-11-28 用户令：缓存命中不再弹「缓存秒出」pill——文案秒出即完成，不用额外显示 */
+  });
+}
+
+function openKitView(k){
+  var old = document.getElementById('kitview'); if (old) old.remove();
+  var wrap = document.createElement('div'); wrap.id = 'kitview';
+  wrap.style.cssText = 'position:fixed;inset:0;background:#f7f7f5;z-index:70;display:flex;flex-direction:column;font-size:13px;color:#1c1e22';
+  wrap.innerHTML =
+    '<div style="display:flex;align-items:baseline;gap:10px;padding:8px 16px;background:#1c1e22;color:#e8eaee;flex:0 0 auto">'
+    +   '<b style="font-size:14px">蓝底套图</b>'
+    +   '<span style="font-size:12px;color:#8a929e">' + esc(k) + '</span>'
+    +   '<span style="flex:1"></span>'
+    +   '<span id="kv_msg" style="font-size:11.5px;color:#9fe0a8"></span>'
+    +   '<button id="kv_folder" title="打开这套图的保存文件夹（四张成片在 蓝底 子文件夹里）" style="border:1px solid #4a4d55;background:none;color:#c9cdd4;border-radius:6px;padding:3px 10px;font-size:11.5px;cursor:pointer">图片文件夹</button>'
+    +   '<button id="kv_force" style="border:1px solid #4a4d55;background:none;color:#c9cdd4;border-radius:6px;padding:3px 10px;font-size:11.5px;cursor:pointer">重新生成</button>'
+    +   '<button id="kv_close" style="border:1px solid #4a4d55;background:none;color:#c9cdd4;border-radius:6px;padding:3px 10px;font-size:11.5px;font-weight:600;cursor:pointer">关闭</button>'
+    + '</div>'
+    + '<div style="flex:1;overflow:hidden;padding:12px 16px;display:flex"><div id="kv_body" style="max-width:1280px;margin:0 auto;width:100%;display:flex"></div></div>';
+  document.body.appendChild(wrap);
+  wrap.querySelector('#kv_close').addEventListener('click', function(){ wrap.remove(); });
+  wrap.querySelector('#kv_folder').addEventListener('click', function(){
+    fetch('/api/kitset?model=' + encodeURIComponent(k) + '&open=1');
+  });
+  var D = null, cur = 1;
+  function imgSrc(n){ return '/api/kitimg/' + encodeURIComponent(k) + '/' + encodeURIComponent('蓝底') + '/img_' + n + '.jpg'; }
+  function render(){
+    var body = wrap.querySelector('#kv_body');
+    var items = [{n:1,label:'主图'},{n:2,label:'参数'},{n:3,label:'卖点'},{n:4,label:'尺寸'}];
+    var NUMS = ['①','②','③','④'];
+    if (cur < 1 || cur > 4) cur = 1;
+    body.innerHTML =
+      '<div style="flex:0 0 430px;display:flex;flex-direction:column;background:#fff;border-radius:14px;border:1px solid #e8e8e4;overflow:hidden;height:100%">'
+      +   '<div style="padding:10px 16px;border-bottom:1px solid #f0f0ec;display:flex;justify-content:space-between;align-items:center"><b style="font-size:13px">配 图 · 一套 4 张</b><span style="font-size:11px;color:#9a9ea6">1080 × 1080 · 无价格</span></div>'
+      +   '<div style="flex:1;display:flex;align-items:center;justify-content:center;background:#fff;min-height:0"><img id="kv_img" src="' + imgSrc(cur) + '?t=' + Date.now() + '" style="max-width:100%;max-height:100%;object-fit:contain;display:block"></div>'
+      +   '<div style="display:grid;grid-template-columns:repeat(' + Math.min(items.length, 4) + ',1fr);gap:8px;padding:10px 14px" id="kv_switch"></div>'
+      +   '<div style="display:flex;gap:6px;padding:0 14px 10px;align-items:center;flex-wrap:wrap">'
+      +     '<button id="kv_one" title="只重出当前看的这一张，另外三张一个字都不动" style="border:1px solid #d9dde5;background:#fff;color:#43464c;border-radius:8px;padding:5px 11px;font-size:11.5px;cursor:pointer">重出这张</button>'
+      +     '<button id="kv_pick" title="从官网/欣盛/中关村抓回来的候选图里挑一张当主图" style="border:1px solid #d9dde5;background:#fff;color:#43464c;border-radius:8px;padding:5px 11px;font-size:11.5px;cursor:pointer">挑主图</button>'
+      +     '<span id="kv_blur" style="font-size:11px;color:#b45309;line-height:1.4"></span></div>'
+      + '</div>'
+      + '<div style="flex:1;display:flex;flex-direction:column;gap:12px;min-width:0;margin-left:16px;min-height:0">'
+      +   '<div style="background:#fff;border-radius:14px;border:1px solid #e8e8e4;padding:12px 16px;flex:0 0 auto">'
+      +     '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b style="font-size:13px">标题（三选一）</b>'
+      +       '<span style="font-size:12px;color:#8a94a6">3 个 · 闲鱼专用</span></div>'
+      +     '<div id="kv_titles"></div>'
+      +   '</div>'
+      +   '<div style="background:#fff;border-radius:14px;border:1px solid #e8e8e4;padding:12px 16px;flex:1;min-height:0;display:flex;flex-direction:column">'
+      +     '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><b style="font-size:13px">卖点与售后</b>'
+      +       '<button id="kv_copyall" style="border:none;background:#4f46e5;color:#fff;border-radius:8px;padding:6px 14px;font-size:12px;font-weight:600;cursor:pointer">一键复制全套</button></div>'
+      +     '<div style="font-size:10.5px;color:#9a9ea6;letter-spacing:.2em;margin-bottom:4px">① 卖 点（一话一行）</div>'
+      +     '<div id="kv_c2" style="font-size:12.5px;line-height:1.75;white-space:pre-line;color:#2a2d33;flex:0 1 auto;min-height:0;overflow:auto"></div>'
+      +     '<div style="font-size:10.5px;color:#9a9ea6;letter-spacing:.2em;margin:10px 0 4px">② 售 后</div>'
+      +     '<div id="kv_c3" style="font-size:12.5px;line-height:1.7;white-space:pre-line;color:#2a2d33;flex:0 0 auto;max-height:30vh;overflow:auto"></div>'
+      +   '</div>'
+      + '</div>';
+    var sw = body.querySelector('#kv_switch');
+    items.forEach(function(it, idx){
+      (function(n, txt){
+        var b = document.createElement('button');
+        b.textContent = txt;
+        b.style.cssText = 'padding:9px 0;border-radius:10px;border:1px solid #e0e0dc;background:' + (n===cur?'#1c1e22':'#fff') + ';color:' + (n===cur?'#fff':'#43464c') + ';font-size:12px;cursor:pointer';
+        b.addEventListener('click', function(){
+          cur = n;
+          body.querySelector('#kv_img').src = imgSrc(n) + '?t=' + Date.now();
+          render();
+        });
+        sw.appendChild(b);
+      })(it.n, (NUMS[idx] || ('' + it.n)) + ' ' + it.label);
+    });
+    var tl = body.querySelector('#kv_titles');
+    tl.innerHTML = '';
+    (D.titles || []).forEach(function(t, i){
+      /* 标题行照抄聚光右栏 rowABC 版式（2026-10-28 用户令：布局照抄聚光） */
+      var row = document.createElement('div');
+      row.style.cssText = 'display:flex;align-items:flex-start;gap:8px;margin-bottom:8px';
+      row.innerHTML = '<div style="flex:1;border:1px solid #e3e8f0;background:#fff;border-radius:8px;padding:9px 11px;line-height:1.55;font-size:12.5px"><b style="margin-right:8px;color:#4f46e5">' + ('ABC'[i] || '') + '</b>' + esc(t) + '</div>';
+      var btn = document.createElement('button');
+      btn.textContent = '复制'; btn.style.cssText = 'border:1px solid #c7d2fe;background:#eef2ff;color:#4f46e5;border-radius:8px;padding:6px 12px;font-size:12px;flex:0 0 auto;cursor:pointer';
+      btn.addEventListener('click', function(){
+        copySafe(t, function(){ btn.textContent='已复制'; setTimeout(function(){ btn.textContent='复制'; },1200); });
+      });
+      row.appendChild(btn); tl.appendChild(row);
+    });
+    body.querySelector('#kv_c2').textContent = (D.points || []).join('\n');
+    body.querySelector('#kv_c3').textContent = D.aftersale || '';
+    body.querySelector('#kv_copyall').onclick = function(){
+      var b = this;
+      copySafe((D.points || []).join('\n') + '\n\n' + (D.aftersale || ''), function(){
+        b.textContent = '已复制全套'; setTimeout(function(){ b.textContent = '一 键 复 制 全 套'; }, 1500);
+      });
+    };
+    /* 2026-10-31：只重出单张 / 挑主图 / 图糊预警（糊了就建议换主图重出） */
+    var _one = body.querySelector('#kv_one');
+    if (_one) _one.onclick = function(){
+      var btn = this; btn.disabled = true; btn.textContent = '重出中…';
+      fetch('/api/kitone?model=' + encodeURIComponent(k) + '&n=' + cur)
+        .then(function(r){ return r.json(); })
+        .then(function(j){
+          if (!j || !j.ok) throw new Error((j && j.msg) || '启动失败');
+          pollJob(j.key, function(res){
+            D.blur = (res && res.blur) || {};
+            btn.disabled = false; btn.textContent = '重出这张';
+            render();
+          }, function(e){
+            btn.disabled = false; btn.textContent = '重出这张';
+            alert('重出失败：' + (e.message || e));
+          });
+        }).catch(function(e){
+          btn.disabled = false; btn.textContent = '重出这张';
+          alert('重出失败：' + (e.message || e));
+        });
+    };
+    var _pk = body.querySelector('#kv_pick');
+    if (_pk) _pk.onclick = function(){ openCands(k); };
+    var _bl = body.querySelector('#kv_blur');
+    if (_bl && D.blur && Object.keys(D.blur).length){
+      _bl.textContent = '⚠ 图糊：' + Object.keys(D.blur).map(function(x){ return x.replace('img_', '第') + '张'; }).join('、')
+        + ' · 建议「挑主图」换一张清晰的再重出';
+    }
+  }
+  /* 2026-11-23 用户令「四层都没有就给我一个上传主图的按键」：失败面板统一在这里画。
+     图源全空（报错带 机图/主图/塞图/图源 字样）时多给一颗「上传主图」——选中即
+     POST /api/kitmain 落 官网/主图.png，成功自动 force 重出（_manual_overrides 当主图）。 */
+  function paintFail(msg){
+    var _emsg = String(msg || '');
+    var _noimg = /机图|主图|塞图|图源/.test(_emsg);
+    var h = '<div style="padding:50px 20px;text-align:center;color:#b42318;font-size:14px;line-height:1.9">'
+      + '<div style="font-weight:600">生成失败</div>'
+      + '<div style="color:#8a929e;font-size:12px;margin-top:6px;word-break:break-all">' + esc(_emsg) + '</div>'
+      + '<div style="margin-top:14px;display:flex;gap:10px;justify-content:center;align-items:center">'
+      + '<button id="kv_retry" style="border:1px solid #f0b9b3;background:#fff;color:#b42318;border-radius:9px;padding:7px 18px;font-size:13px;cursor:pointer">重试一次</button>'
+      + (_noimg ? '<button id="kv_upbtn" style="border:1px solid #1d4ed8;background:#1d4ed8;color:#fff;border-radius:9px;padding:7px 18px;font-size:13px;cursor:pointer">上传主图</button>' : '')
+      + '</div>'
+      + (_noimg ? '<div style="color:#8a929e;font-size:11.5px;margin-top:8px">选一张你的实拍图 → 自动存进图片库当主图 → 自动重新生成四张</div>' : '')
+      + '</div>';
+    wrap.querySelector('#kv_body').innerHTML = h;
+    var _rb = wrap.querySelector('#kv_retry');
+    if (_rb) _rb.onclick = function(){ load(true); };
+    var _ub = wrap.querySelector('#kv_upbtn');
+    if (_ub){
+      var inp = document.createElement('input');
+      inp.type = 'file'; inp.accept = 'image/*'; inp.style.display = 'none';
+      wrap.appendChild(inp);
+      _ub.onclick = function(){ inp.click(); };
+      inp.onchange = function(){
+        var f = inp.files && inp.files[0];
+        if (!f) return;
+        _ub.disabled = true; _ub.textContent = '上传中…';
+        var rd = new FileReader();
+        rd.onload = function(){
+          fetch('/api/kitmain', {method:'POST', headers:{'Content-Type':'application/json'},
+            body: JSON.stringify({model:k, data:rd.result})})
+            .then(function(r){ return r.json(); })
+            .then(function(j){
+              if (!j || !j.ok) throw new Error((j && j.msg) || '保存失败');
+              wrap.querySelector('#kv_msg').textContent = '主图已收到，自动重新生成…';
+              load(true);
+            })
+            .catch(function(e){
+              _ub.disabled = false; _ub.textContent = '上传主图';
+              wrap.querySelector('#kv_msg').textContent = '塞图失败：' + (e.message || e);
+            });
+        };
+        rd.readAsDataURL(f);
+      };
+    }
+    wrap.querySelector('#kv_msg').textContent = '';
+  }
+  function load(force){
+    wrap.querySelector('#kv_msg').textContent = '正在抓参数/机图并渲染…（首次约 1-2 分钟）';
+    wrap.querySelector('#kv_body').innerHTML = '<div style="padding:60px 20px;text-align:center;color:#8a929e;font-size:14px;line-height:2">正在生成套图：爬虫 → 官网 → 欣盛 抓参数与机图，再渲染四张 1080×1080…<br>第一次跑这个型号要 1-2 分钟，生成过一次秒开。</div>';
+    var tried = 0;
+    (function go(){
+    fetch('/api/kitset?model=' + encodeURIComponent(k) + (force ? '&force=1' : '') + '&bg=1')
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        if (!j || !j.ok){ throw new Error((j && j.msg) || '启动失败'); }
+        pollJob('kitset:' + k, function(res){
+          D = res; cur = 1;
+          wrap.querySelector('#kv_msg').textContent = res.cached ? '缓存秒出' : '生成完成';
+          /* 生成完（非缓存秒出）自动打开图片文件夹（2026-10-28 用户令） */
+          if (!res.cached){ fetch('/api/kitset?model=' + encodeURIComponent(k) + '&open=1'); }
+          render();
+        }, function(err){
+          paintFail(String(err.message || err));
+        }, function(sec, j){
+          /* 当前步骤实时显示（2026-10-30 用户令「只看计时没啥用」）：后端各阶段 prog 打点，
+             顶栏短句 + 正文大字（成品渲染后正文被 render() 覆盖，不再打扰） */
+          var p = (j && j.prog) || '准备中…';
+          wrap.querySelector('#kv_msg').textContent = '生成中·' + p + '（已 ' + sec + ' 秒）';
+          if (!D){
+            wrap.querySelector('#kv_body').innerHTML =
+              '<div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#5b6472;font-size:15px;gap:10px">'
+              + '<div style="display:flex;align-items:center;gap:10px"><span style="width:18px;height:18px;border:2.5px solid #d8dce3;border-top-color:#4f46e5;border-radius:50%;display:inline-block;animation:sp .8s linear infinite"></span>'
+              + '<b style="font-size:16px;color:#2a2d33;font-weight:600">' + esc(p) + '</b></div>'
+              + '<div style="font-size:12.5px;color:#8a929e">已 ' + sec + ' 秒 · 首次跑这个型号要 1-2 分钟，生成过一次秒开</div>'
+              + '<div style="font-size:12px;color:#aab0b8">爬参数 → 官网/欣盛机图 → 选主图 → 渲染四张 → AI 复检</div>'
+              + '</div>';
+          }
+        });
+      })
+      .catch(function(err){
+        /* Mac 上偶发 Load failed（本地服务刚起/瞬时抖动）：自动重试一次再认输 */
+        if (tried++ < 1){ setTimeout(go, 1500); return; }
+        /* 2026-10-31「失败说清原因」：网络/图源/字体/权限/其他分开说，并给一颗重试 */
+        var _emsg = String((err && err.message) || err || '');
+        var _why = '其他原因';
+        if (/timeout|timed out|connection|Load failed|max retries/i.test(_emsg)) _why = '网络没通（接口超时/连不上）';
+        else if (/机图|主图|塞图|图源/.test(_emsg)) _why = '图源没货（官网/说明书/欣盛/中关村都没有这台机器的图）';
+        else if (/字体/.test(_emsg)) _why = '缺字体文件（安装包不完整，重装一次）';
+        else if (/权限|permission|WinError 5/i.test(_emsg)) _why = '没写权限（图片库目录被占/只读）';
+        else if (/401|key|invalid|quota/i.test(_emsg)) _why = 'AI 接口 key 失效或额度用完';
+        paintFail(_why + '：' + _emsg);
+      });
+    })();
+  }
+  wrap.querySelector('#kv_force').addEventListener('click', function(){ load(true); });
+  load(false);
+}
+
+/* ================= 暗角聚光（2026-10-28 用户令：从配文抽出，仿蓝底套图壳） =================
+   6 张深色聚光图切换浏览（2026-12-02 用户令：写文案窗删除，右栏一并移除）。
+   图走 /api/pubgen style=spot。 */
+function openSpotView(k){
+  if (!pok('kitset')){ alert('聚光图没权限——找管理号在「账号管理」里勾「宝」'); return; }
+  var old = document.getElementById('spotview'); if (old) old.remove();
+  var wrap = document.createElement('div'); wrap.id = 'spotview';
+  wrap.style.cssText = 'position:fixed;inset:0;background:#f7f7f5;z-index:70;display:flex;flex-direction:column;font-size:13px;color:#1c1e22';
+  wrap.innerHTML =
+    '<div style="display:flex;align-items:center;gap:10px;padding:6px 16px;background:#1c1e22;color:#e8eaee;flex:0 0 auto">'
+    +   '<b style="font-size:14px">暗角聚光</b>'
+    +   '<span id="sv_slot" style="flex:1;display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap"></span>'
+    +   '<span id="sv_msg" style="font-size:11.5px;color:#9fe0a8"></span>'
+    +   '<button id="sv_folder" title="打开这套图的保存文件夹（聚光）" style="border:1px solid #4a4d55;background:none;color:#c9cdd4;border-radius:6px;padding:3px 10px;font-size:11.5px;cursor:pointer">图片文件夹</button>'
+    +   '<button id="sv_force" title="重新生成这 6 张" style="border:1px solid #4a4d55;background:none;color:#c9cdd4;border-radius:6px;padding:3px 10px;font-size:11.5px;cursor:pointer">重新生成</button>'
+    +   '<button id="sv_close" style="border:1px solid #4a4d55;background:none;color:#c9cdd4;border-radius:6px;padding:3px 10px;font-size:11.5px;font-weight:600;cursor:pointer">关闭</button>'
+    + '</div>'
+    + '<div style="flex:1;overflow:hidden;padding:12px 16px;display:flex"><div id="sv_body" style="max-width:1280px;margin:0 auto;width:100%;display:flex"></div></div>';
+  document.body.appendChild(wrap);
+  wrap.querySelector('#sv_close').addEventListener('click', function(){ wrap.remove(); });
+  wrap.querySelector('#sv_folder').addEventListener('click', function(){
+    fetch('/api/pubopen', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({model: k, sub: '聚光'})});
+  });
+  var LAB = {'1_首图': '首图', '2_机器图': '机器展示', '4_核心参数': '机器参数', '5_尺寸图': '尺寸图'};
+  var FILES = [], cur = 0, D = null, genning = false;
+  function src(f){
+    return '/pubimg/' + encodeURIComponent(k) + '/' + encodeURIComponent('聚光') + '/' + encodeURIComponent(f);
+  }
+  function lab(f){
+    var key = String(f).replace(/\.(jpg|jpeg|png)$/i, '');
+    return LAB[key] || key;
+  }
+  function render(){
+    var body = wrap.querySelector('#sv_body');
+    var NUMS = ['①', '②', '③', '④'];
+    if (cur < 0 || cur >= FILES.length) cur = 0;
+    body.innerHTML =
+      '<div style="flex:1;max-width:640px;margin:0 auto;display:flex;flex-direction:column;background:#fff;border-radius:14px;border:1px solid #e8e8e4;overflow:hidden;height:100%">'
+      +   '<div style="padding:10px 16px;border-bottom:1px solid #f0f0ec;display:flex;justify-content:space-between;align-items:center"><b style="font-size:13px">暗角聚光 · 一套 ' + (FILES.length || 4) + ' 张</b><span style="font-size:11px;color:#9a9ea6">1080 × 1080 · 深色聚光</span></div>'
+      +   '<div style="flex:1;display:flex;align-items:center;justify-content:center;min-height:0;padding:8px">'
+      +     (FILES.length ? '<img id="sv_img" src="' + src(FILES[cur]) + '?t=' + Date.now() + '" style="max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;display:block;border-radius:10px">'
+                       : '<div style="color:#8a929e;font-size:13px" id="sv_placeholder">还没有图——点「重新生成」出一套</div>')
+      +   '</div>'
+      +   '<div style="display:grid;grid-template-columns:repeat(' + Math.max(1, Math.min(FILES.length, 3)) + ',1fr);gap:8px;padding:10px 14px" id="sv_switch"></div>'
+      + '</div>';
+    var sw = body.querySelector('#sv_switch');
+    FILES.forEach(function(f, idx){
+      (function(i, fname, txt){
+        var b = document.createElement('button');
+        b.textContent = txt;
+        b.style.cssText = 'padding:9px 0;border-radius:10px;border:1px solid #e0e0dc;background:' + (i === cur ? '#1c1e22' : '#fff') + ';color:' + (i === cur ? '#fff' : '#43464c') + ';font-size:12px;cursor:pointer';
+        b.addEventListener('click', function(){
+          cur = i;
+          render();
+        });
+        sw.appendChild(b);
+      })(idx, f, (NUMS[idx] || ('' + (idx + 1))) + ' ' + lab(f));
+    });
+  }
+  function msg(s){ wrap.querySelector('#sv_msg').textContent = s; }
+  function loadLib(after){
+    fetch('/api/publib?model=' + encodeURIComponent(k))
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        FILES = [];
+        if (j && j.ok && j.groups){
+          j.groups.forEach(function(g){
+            if (g.sub === '聚光'){
+              (g.files || []).forEach(function(rel){
+                var f = String(rel).replace(/^聚光\//, '');
+                /* 只收聚光四件套；旧 6 张缓存里的立体角度/实拍/交易保障直接不显示 */
+                if (f && LAB[String(f).replace(/\.(jpg|jpeg|png)$/i, '')]) FILES.push(f);
+              });
+            }
+          });
+        }
+        render();
+        if (after) after();
+      })
+      .catch(function(){ render(); if (after) after(); });
+  }
+  function pollPub(done){
+    var t = setInterval(function(){
+      fetch('/api/pubjob').then(function(r){ return r.json(); }).then(function(jb){
+        if (jb.running){ msg('生成中…（' + jb.pct + '%）' + (jb.msg || '')); return; }
+        clearInterval(t);
+        done(jb);
+      }).catch(function(){});
+    }, 900);
+  }
+  function gen(){
+    if (genning){ msg('已在生成中…'); return; }
+    genning = true;
+    msg('正在准备素材…');
+    fetch('/api/pubwork?model=' + encodeURIComponent(k))
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        if (!j || !j.ok){ throw new Error((j && j.msg) || '素材准备失败'); }
+        if (j.started){
+          pollPub(function(jb){
+            if (!jb.ok){ throw_(jb); }
+            else startGen();
+          });
+        } else startGen();
+      })
+      .catch(function(e){ genning = false; msg(''); alert('聚光图生成失败：' + (e.message || e)); });
+    function throw_(jb){ genning = false; msg(''); alert('聚光图生成失败：素材抓取没成功' + (jb && jb.err ? '（' + jb.err + '）' : '')); }
+    function startGen(){
+      msg('已开始，等 AI 出图…（首次 1-2 分钟）');
+      fetch('/api/pubgen', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({model: k, style: 'spot'})})
+        .then(function(r){ return r.json(); })
+        .then(function(j){
+          if (!j || !j.ok){ throw new Error((j && j.msg) || '启动失败'); }
+          pollPub(function(jb){
+            genning = false;
+            if (jb.ok){
+              /* 2026-10-30：四张落盘即收尾（图立刻显示），AI 复检转后台静默跑，不再挡画面 */
+              msg('生成完成'); loadLib();
+              /* 生成完自动打开图片文件夹（2026-10-28 用户令） */
+              fetch('/api/pubopen', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({model: k, sub: '聚光'})});
+            }
+            else { msg(''); alert('聚光图生成失败：' + (jb.err || '未知错误')); }
+          });
+        })
+        .catch(function(e){ genning = false; msg(''); alert('聚光图生成失败：' + (e.message || e)); });
+    }
+  }
+  wrap.querySelector('#sv_force').addEventListener('click', function(){ gen(); });
+  loadLib(function(){
+    if (!FILES.length) gen();
+    else msg('缓存秒出');
+  });
+}
 
 
 listEl.addEventListener('click', function(e){
@@ -6804,14 +8173,6 @@ listEl.addEventListener('click', function(e){
   }
   var ai = e.target.closest('[data-addimg]');
   if (ai){ e.preventDefault(); pickImage(ai.dataset.addimg); return; }
-  var ua = e.target.closest('[data-uimgadd]');
-  if (ua){ e.preventDefault(); pickUImage(ua.dataset.uimgadd); return; }
-  var uv = e.target.closest('[data-uimgview]');
-  if (uv){ e.preventDefault(); viewUImg(uv.dataset.uimgview); return; }
-  var cvw = e.target.closest('[data-cimgview]');
-  if (cvw){ e.preventDefault(); viewCardImg(cvw.getAttribute('data-cimgview'), cvw.getAttribute('src')); return; }
-  var nb = e.target.closest('[data-nomark]');
-  if (nb){ e.preventDefault(); openNomarkDlg(nb.dataset.nomark); return; }
   var di = e.target.closest('[data-delimg]');
   if (di){
     var dk = di.dataset.delimg;
@@ -6867,6 +8228,39 @@ listEl.addEventListener('click', function(e){
       })
       .catch(function(){ toastMsg('查电子说明书失败，稍后再点'); mn.disabled = false; });
     mn.disabled = true;
+    return;
+  }
+  var bb = e.target.closest('[data-baodoc]');
+  if (bb){
+    /* 宝套图入口（2026-11-04 用户令：蓝底+聚光合并成一个窗，按钮叫「宝」） */
+    openBaoView(bb.getAttribute('data-baodoc'));
+    return;
+  }
+  var kf = e.target.closest('[data-kitflush]');
+  if (kf){
+    /* 2026-11-27 用户令「清缓存重出对应到我的生成型号」：每张卡一个，只清重出这一台 */
+    var km = kf.getAttribute('data-kitflush');
+    if (!confirm('清掉「' + km + '」的抓取/文案缓存并全部重出？\n（手选图/主图/说明书/抓取图保留，约1-3分钟）')) return;
+    kf.disabled = true; kf.textContent = '清缓存重出…';
+    fetch('/api/kitflush?model=' + encodeURIComponent(km), {method: 'POST'})
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        if (!j || !j.ok) throw new Error((j && j.msg) || '启动失败');
+        toastMsg('已开始清缓存重出：' + km);
+        pollJob('kitflush:' + km, function(res){
+          kf.disabled = false; kf.textContent = '清缓存重出';
+          toastMsg('清缓存重出完成：' + km + ((res && res.msg) ? '（' + res.msg + '）' : ''));
+        }, function(err){
+          kf.disabled = false; kf.textContent = '清缓存重出';
+          toastMsg('清缓存重出失败：' + err.message);
+        }, function(sec){
+          kf.textContent = '清缓存重出 ' + sec + 's';
+        });
+      })
+      .catch(function(e2){
+        kf.disabled = false; kf.textContent = '清缓存重出';
+        toastMsg('清缓存重出：' + e2.message);
+      });
     return;
   }
   var f = e.target.closest('[data-fill]');
@@ -6963,7 +8357,7 @@ listEl.addEventListener('change', function(e){
      闲鱼定价框自动填这个价，成本下拉切到同口径 —— 之后手改定价框，挣仍按这个口径算；
    · 点「滞销/样机出库奖励」：把这笔奖励算进「挣」，再点一次取消（不填定价）；
    · 成本口径已经是「xx清理价」时（奖励已含在 data-bn 里），对应奖励格点了不重复加。 */
-function normBasis(s){ return String(s || '').replace(/[\s·（）()]/g, ''); }   /* 2026-12-21：全半角括号一并抹——点价格格存的「价格含税·皓群」要能对上 costOptions 的「价格含税（皓群）」，BCD-536 皓群误报实锤 */
+function normBasis(s){ return String(s || '').replace(/[\s·]/g, ''); }
 function pickCell(cell){
   var card = cell.closest('.card');
   var box = card && card.querySelector('.calc');
@@ -7221,7 +8615,7 @@ document.getElementById('impimg').addEventListener('click', importMyImgs);
     function say(html){ body.innerHTML = html; }
     function fail(html){
       say('❌ ' + html + '<br><span style="color:#98a2b3;font-size:12.5px">'
-        + '如果开着 Clash 等代理，请给 auth.tingjiabaobao.de5.net 加直连规则或切直连后重试</span>');
+        + '如果开着 Clash 等代理，请给 kdns.fr 加直连规则或切直连后重试</span>');
     }
     fetch('/api/appcheck', { cache: 'no-store' }).then(function(r){ return r.json(); }).then(function(r){
       if (!r.ok){ fail('检查失败：' + esc(r.msg || '')); return; }
@@ -7308,6 +8702,7 @@ document.getElementById('impimg').addEventListener('click', importMyImgs);
   setInterval(function(){
     if (UPSTATE.fetching) return;
     fetch('/api/state', { cache: 'no-store' }).then(function(r){ return r.json(); }).then(function(s){
+      var _sa = s.stock_at || '';                    // v3.0.179：先记库存时间（applyState 会覆盖 UPSTATE.stock_at）
       applyState(s);
       /* 用友告警（管理号）：后端轮询云端拿到了新告警 → 顶部亮红横幅 */
       if (s.alert_ts && UPSTATE.alert_ts === null){ UPSTATE.alert_ts = s.alert_ts;
@@ -7315,13 +8710,20 @@ document.getElementById('impimg').addEventListener('click', importMyImgs);
       else if (s.alert_ts && s.alert_ts !== UPSTATE.alert_ts){ UPSTATE.alert_ts = s.alert_ts;
         showYyAlert(s.alert_msg || '用友登录失败，请检查密码'); }
       if (s.status === 'running' || s.status === 'login') return;
-      if (UPSTATE.rev === null){ UPSTATE.rev = s.rev; return; }   // 首轮只记基线
-      if (s.rev !== UPSTATE.rev){
+      if (UPSTATE.rev === null){ UPSTATE.rev = s.rev; UPSTATE._sa0 = _sa; return; }   // 首轮只记基线
+      /* v3.0.179 根治「侧栏库存时间跳新、卡片/缺货黄条还是旧快照」错位（12-27 C6SO46BGU1 样机仓 4 台、
+         ES150F-LC 特价仓 1 台被误报没库存实锤）：17:06 后端同步了 16:40 新库存，但页面只在数据 rev
+         变化时才重拉——库存单独更新界面永不跟上。现在库存时间变了也触发整页重拉，黄条/清理数量跟着新库存走。 */
+      var _rl = (s.rev !== UPSTATE.rev);
+      if (!_rl && _sa && UPSTATE._sa0 !== undefined && _sa !== UPSTATE._sa0) _rl = true;
+      if (_rl){
         var f = document.activeElement;
-        if (f && f.tagName === 'INPUT') return;                    // 正在打字，下轮再说
+        if (f && f.tagName === 'INPUT') return;                    // 正在打字，下轮再说（_sa0 没动，下轮还会触发）
         UPSTATE.rev = s.rev;
+        UPSTATE._sa0 = _sa;
         reloadAll();
       }
+      else if (UPSTATE._sa0 === undefined || _sa !== UPSTATE._sa0) UPSTATE._sa0 = _sa;
     }).catch(function(){});
   }, 30000);
 })();
@@ -7570,18 +8972,9 @@ function pubStockWarn(){
     if (_opts.length){
       _pick = _opts[0];
       var _cs = m.cs || null;   /* 口径只认云端发布记录（2026-10-13 定稿） */
-      if (_cs && _cs.l && _opts.length > 1){
-        /* 2026-12-21 实锤（BCD-536WGHSSEDSD 皓群误报）：saveCostSel 存格头
-           「价格含税·皓群」（中点），costOptions 是「价格含税（皓群）」（括号）
-           ——严格相等永失配 → 回退第一货源 → 皓群/HM夏 豁免失效乱报没库存。
-           改归一化标签匹配（normBasis 抹空格/中点/全半角括号）：标签+价都对
-           优先，表里改过价则按标签命中——口径挂哪个货源不变。 */
-        var _ncl = normBasis(_cs.l);
+      if (_cs && _opts.length > 1){
         for (var _oi = 0; _oi < _opts.length; _oi++){
-          if (normBasis(_opts[_oi].l) === _ncl){
-            _pick = _opts[_oi];
-            if (String(_opts[_oi].v) === String(_cs.v)) break;
-          }
+          if (_opts[_oi].l === _cs.l && String(_opts[_oi].v) === String(_cs.v)){ _pick = _opts[_oi]; break; }
         }
       }
       if (_pick && String(_pick.l).indexOf('HM夏') >= 0) return;
@@ -8639,15 +10032,19 @@ function openJobs(){
       var lst = (j && j.list) || [];
       if (!lst.length){
         m.querySelector('.exmb').innerHTML = '<div class="empty" style="padding:16px 0">现在没有在跑的任务。<br>'
-          + '<span style="color:#98a2b3;font-size:12.5px">写文案等任务都在后台跑，这里能看到排队和进度，不用守着窗口。</span></div>';
+          + '<span style="color:#98a2b3;font-size:12.5px">出图、写文案都在后台跑，这里能看到排队和进度，不用守着窗口。</span></div>';
         return;
       }
       m.querySelector('.exmb').innerHTML = '<table><tr><th>任务</th><th style="width:64px">状态</th><th>进度</th></tr>'
         + lst.map(function(x){
             var st = x.running ? '<span style="color:#c2760a">跑着</span>'
                    : (x.ok === true ? '<span class="ok">完成</span>' : '<span class="bad">失败</span>');
-            /* 2026-12-25 用户令「全删除」：宝窗下线，任务行不再做跳转（认不出的 key 本就不可点）。 */
-            return '<tr'
+            /* 2026-11-14 用户令「能直接点击就跳到他生成文案的那个界面」：
+               kitset:<型号> → 打开宝套图窗（2026-11-27 用户令：配文/婷整体下线，只跳宝）。
+               认不出的 key（pubqa 等内部任务）不可点。 */
+            var jk = String(x.k || ''), jump = '';
+            if (jk.indexOf('kitset:') === 0) jump = 'bao';
+            return '<tr' + (jump ? ' data-jump="' + jump + '" data-jk="' + esc(jk) + '" style="cursor:pointer" title="点击打开对应界面"' : '')
               + '><td class="mono" style="font-size:11.5px">' + esc(x.k) + '</td><td>' + st + '</td>'
               + '<td style="font-size:12px">' + esc(x.prog || x.err || '—') + '</td></tr>';
           }).join('') + '</table>'
@@ -8657,7 +10054,10 @@ function openJobs(){
         tr.addEventListener('click', function(){
           var jk = tr.getAttribute('data-jk') || '';
           var jp = tr.getAttribute('data-jump');
-          m.remove();
+          if (jp === 'bao'){
+            openBaoView(jk.slice('kitset:'.length));
+          }
+          m.remove();   /* 跳过去就把任务列表收起来，别挡着 */
         });
       });
     });
@@ -9050,6 +10450,40 @@ function toastMsg(s){
     setTimeout(function(){ d.remove(); }, 1800);
   } catch (e) {}
 }
+
+/* 清缓存全部重出（2026-11-27 用户令「给我一个按键，清理缓存出的，全部重新出」）：
+   POST /api/kitflush（仅管理号）→ jobman 后台跑清缓存+全型号 force 重出，
+   轮询 /api/jobget?key=kitflush 刷按钮文案；中途左下「任务」面板可取消。 */
+(function(){
+  var b = document.getElementById('kitflushbtn');
+  if (!b) return;
+  function rst(){ b.disabled = false; b.textContent = '清缓存重出'; }
+  b.onclick = function(){
+    if (!confirm('清掉全部文案缓存和每型号缓存（手选图/主图/说明书/抓取图保留），然后所有型号全部重新出一遍？\n\n全部重出每个型号要几分钟，总耗时较长；中途可在「任务」面板取消。')) return;
+    b.disabled = true; b.textContent = '清缓存重出…';
+    fetch('/api/kitflush', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        if (!j || !j.ok){ toastMsg((j && j.msg) || '启动失败'); rst(); return; }
+        toastMsg('已开始：清缓存 → 全部重出（左下「任务」可看进度/取消）');
+        (function poll(){
+          fetch('/api/jobget?key=kitflush', { cache: 'no-store' })
+            .then(function(r){ return r.json(); })
+            .then(function(st){
+              if (st.phase === 'running'){
+                b.textContent = st.prog ? ('重出中…' + String(st.prog).slice(-18)) : '清缓存中…';
+                setTimeout(poll, 5000); return;
+              }
+              rst();
+              if (st.phase === 'done') toastMsg((st.res && st.res.msg) || '全部重出完成');
+              else if (st.phase === 'cancelled') toastMsg('清缓存重出已取消');
+              else if (st.phase === 'failed') toastMsg('重出失败：' + ((st.res && st.res.msg) || st.err || ''));
+            }).catch(function(){ setTimeout(poll, 5000); });
+        })();
+      })
+      .catch(function(e){ toastMsg('请求失败：' + e); rst(); });
+  };
+})();
 
 ensureAuth().then(function(){
 if (DATA){
