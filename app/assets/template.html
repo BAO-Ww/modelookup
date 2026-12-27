@@ -1859,9 +1859,10 @@ function pickUImage(c){   // 样机实物照（2026-12-21）：480px JPEG，管�
   };
   fi.click();
 }
-function viewUImg(c){   // 样机图放大查看（2026-12-21）
+function viewUImg(c){   // 样机图放大查看（2026-12-21；2026-12-27 加复制图）
   var u = UIMG[c];
   if (!u || !u.b) return;
+  var _adm2 = AUTH && AUTH.role === 'admin';
   var old = document.getElementById('uimgmask'); if (old) old.remove();
   var m = document.createElement('div'); m.id = 'uimgmask';
   m.style.cssText = 'position:fixed;inset:0;background:rgba(16,24,40,.62);z-index:64;display:flex;align-items:center;justify-content:center';
@@ -1869,17 +1870,68 @@ function viewUImg(c){   // 样机图放大查看（2026-12-21）
     + '<div style="font-weight:700;font-size:13px;margin-bottom:8px">样机实物照 · ' + esc(c) + '</div>'
     + '<img src="' + u.b + '" style="max-width:100%;max-height:66vh;display:block;border-radius:8px;border:1px solid var(--line2)">'
     + '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px">'
-    + ((AUTH && AUTH.role === 'admin') ? '<button class="achip" id="uimgdel" style="color:#d92d20;border-color:#f0b9b3">删除</button>' : '')
+    + (_adm2 ? '<button class="achip" id="uimgcp" title="把这张图复制到系统剪贴板（可粘贴到闲鱼/微信）">复制图片</button>'
+              + '<button class="achip" id="uimgdel" style="color:#d92d20;border-color:#f0b9b3">删除</button>' : '')
     + '<button class="achip" id="uimgno">关闭</button></div></div>';
   document.body.appendChild(m);
   m.addEventListener('click', function(e){ if (e.target === m) m.remove(); });
   m.querySelector('#uimgno').addEventListener('click', function(){ m.remove(); });
+  var cp = m.querySelector('#uimgcp');
+  if (cp) cp.addEventListener('click', function(){
+    copyImgServer(u.b, cp, '样机图已复制，去聊天窗粘贴就行');
+  });
   var del = m.querySelector('#uimgdel');
   if (del) del.addEventListener('click', function(){
     if (!confirm('删掉 ' + c + ' 的样机图？（所有人都会看不到）')) return;
     delete UIMG[c]; saveUImg(); run(); m.remove();
     authFetch('/uimg', { method: 'DELETE', headers: { 'Content-Type': 'application/json' },
                          body: JSON.stringify({ c: c }) }, true);
+  });
+}
+function copyImgServer(src, btn, okmsg){   // 复制图片到系统剪贴板（2026-12-27，服务端落剪贴板最稳）
+  var old = btn.textContent;
+  btn.disabled = true; btn.textContent = '复制中…';
+  fetch(src).then(function(r){ return r.blob(); }).then(function(b){
+    return new Promise(function(res, rej){
+      var fr = new FileReader();
+      fr.onload = function(){ res(String(fr.result).split(',')[1] || ''); };
+      fr.onerror = function(){ rej(new Error('图片读不出来')); };
+      fr.readAsDataURL(b);
+    });
+  }).then(function(b64){
+    return fetch('/api/imgclip', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                   body: JSON.stringify({ b64: b64 }) }).then(function(r){ return r.json(); });
+  }).then(function(j){
+    if (j && j.ok){ toastMsg(okmsg || '图片已复制到剪贴板'); btn.textContent = '✓ 已复制'; }
+    else { toastMsg('复制失败：' + ((j && j.msg) || '未知')); btn.textContent = old; }
+    btn.disabled = false;
+    setTimeout(function(){ btn.textContent = old; }, 2200);
+  }).catch(function(e){
+    toastMsg('复制失败：' + e.message);
+    btn.textContent = old; btn.disabled = false;
+  });
+}
+function viewCardImg(core, src){   // 卡片首图放大查看（2026-12-27 用户令：全员可看；换图/复制仅管理号）
+  if (!src) return;
+  var _adm2 = AUTH && AUTH.role === 'admin';
+  var old = document.getElementById('cimgmask'); if (old) old.remove();
+  var m = document.createElement('div'); m.id = 'cimgmask';
+  m.style.cssText = 'position:fixed;inset:0;background:rgba(16,24,40,.62);z-index:64;display:flex;align-items:center;justify-content:center';
+  m.innerHTML = '<div style="background:#fff;border-radius:12px;padding:14px;box-shadow:var(--shadow);max-width:min(560px,94vw)">'
+    + '<div style="font-weight:700;font-size:13px;margin-bottom:8px">产品图 · ' + esc(core) + '</div>'
+    + '<img src="' + src + '" style="max-width:100%;max-height:66vh;display:block;border-radius:8px;border:1px solid var(--line2)">'
+    + '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px">'
+    + (_adm2 ? '<button class="achip" id="cimgre" title="从本机换一张图（换完所有账号都更新）">换图</button>'
+              + '<button class="achip" id="cimgcp" title="把这张图复制到系统剪贴板（可粘贴到闲鱼/微信）">复制图片</button>' : '')
+    + '<button class="achip" id="cimgno">关闭</button></div></div>';
+  document.body.appendChild(m);
+  m.addEventListener('click', function(e){ if (e.target === m) m.remove(); });
+  m.querySelector('#cimgno').addEventListener('click', function(){ m.remove(); });
+  var re = m.querySelector('#cimgre');
+  if (re) re.addEventListener('click', function(){ m.remove(); pickImage(core); });
+  var cp = m.querySelector('#cimgcp');
+  if (cp) cp.addEventListener('click', function(){
+    copyImgServer(src, cp, '产品图已复制，去聊天窗粘贴就行');
   });
 }
 function openNomarkDlg(c){   // 标记/取消「不建议上架」（2026-12-21，管理号）
@@ -4634,7 +4686,7 @@ function renderItem(it){
   return '<article class="card' + (marked ? ' marked' : '') + (svRO ? ' svro' : '') + '" data-key="' + esc(it.c) + '">'
     + (NOMARK[it.c] ? '<div class="nomark" style="background:#fdeceb;border-bottom:1px solid #f0b9b3;color:#b42318;font-size:12px;font-weight:600;padding:5px 12px">⚠ 不建议上架：' + esc(NOMARK[it.c].r) + '</div>' : '')
     + '<div class="chead" style="position:relative">'
-    + (img ? '<img class="pimg" loading="lazy" src="' + img + '" alt="">'
+    + (img ? '<img class="pimg" loading="lazy" style="cursor:zoom-in" data-cimgview="' + esc(it.c) + '" title="点开看大图" src="' + img + '" alt="">'
            : '<div class="pimg ph">' + PH_SVG + (pok('addimg') ? '<button class="addimg" data-addimg="' + esc(it.c) + '">＋ 补图</button>' : '') + '</div>')
     + (UIMG[it.c] && UIMG[it.c].b ? '<img class="pimg" style="margin-left:4px;cursor:zoom-in" data-uimgview="' + esc(it.c) + '" title="样机实物照（点开看大图）" src="' + UIMG[it.c].b + '" alt="样机图">' : '')
     + (img && _adm && pok('addimg') ? '<button class="kimgre" data-addimg="' + esc(it.c) + '" title="从本机换一张图（隐藏的图重新补图即恢复）">换图</button>' : '')
@@ -6756,6 +6808,8 @@ listEl.addEventListener('click', function(e){
   if (ua){ e.preventDefault(); pickUImage(ua.dataset.uimgadd); return; }
   var uv = e.target.closest('[data-uimgview]');
   if (uv){ e.preventDefault(); viewUImg(uv.dataset.uimgview); return; }
+  var cvw = e.target.closest('[data-cimgview]');
+  if (cvw){ e.preventDefault(); viewCardImg(cvw.getAttribute('data-cimgview'), cvw.getAttribute('src')); return; }
   var nb = e.target.closest('[data-nomark]');
   if (nb){ e.preventDefault(); openNomarkDlg(nb.dataset.nomark); return; }
   var di = e.target.closest('[data-delimg]');

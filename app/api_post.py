@@ -182,6 +182,62 @@ class ApiPostMixin:
             self._send(200, json.dumps({"ok": ok, "on": on}, ensure_ascii=False))
             return
 
+        if u.path == "/api/imgclip":
+            # 复制图片到剪贴板（2026-12-27 用户令「大图窗能复制图」）：前端把图转 b64 传上来，
+            # 服务端双平台落剪贴板（Win: pywin32 CF_DIB；Mac: pyobjc NSPasteboard）。
+            # 走服务端而非 navigator.clipboard：WKWebView/WebView2 的前端剪贴板写
+            # 权限各有各的坑，本机 HTTP 服务这条最稳。仅管理号（2026-12-27 口径）。
+            if state.PERM_STATE.get("role") != "admin":
+                self._send(403, json.dumps({"ok": False, "msg": "只有管理号能复制图片"},
+                                           ensure_ascii=False))
+                return
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                d = json.loads(self.rfile.read(n).decode("utf-8", "ignore") or "{}")
+            except Exception:
+                d = {}
+            b64 = str(d.get("b64") or "").strip()
+            if not b64:
+                self._send(400, json.dumps({"ok": False, "msg": "没收到图片数据"},
+                                           ensure_ascii=False))
+                return
+            ok, msg = False, ""
+            try:
+                raw = base64.b64decode(b64)
+                if sys.platform == "darwin":
+                    from Foundation import NSData
+                    from AppKit import NSPasteboard, NSImage
+                    _data = NSData.dataWithBytes_length_(raw, len(raw))
+                    _img = NSImage.alloc().initWithData_(_data)
+                    if _img:
+                        _pb = NSPasteboard.generalPasteboard()
+                        _pb.clearContents()
+                        _pb.writeObjects_([_img])
+                        ok = True
+                    else:
+                        msg = "图片数据解不开"
+                else:
+                    import io as _io
+                    import win32clipboard
+                    from PIL import Image as _PILImg
+                    _im = _PILImg.open(_io.BytesIO(raw))
+                    if _im.mode != "RGB":
+                        _im = _im.convert("RGB")
+                    _buf = _io.BytesIO()
+                    _im.save(_buf, "BMP")
+                    _dib = _buf.getvalue()[14:]        # 掐掉 BMP 文件头 → CF_DIB
+                    win32clipboard.OpenClipboard()
+                    try:
+                        win32clipboard.EmptyClipboard()
+                        win32clipboard.SetClipboardData(win32clipboard.CF_DIB, _dib)
+                    finally:
+                        win32clipboard.CloseClipboard()
+                    ok = True
+            except Exception as e:
+                msg = str(e)[:200]
+            self._send(200, json.dumps({"ok": ok, "msg": msg}, ensure_ascii=False))
+            return
+
         if u.path == "/api/xyview":
             # 软件内打开闲鱼页（2026-10-17）：拉起 --goofish 独立进程窗口，
             # 一号一个 WebView2 档案（xyprofile_<账号>），多号登录态互不干扰
