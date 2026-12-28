@@ -352,6 +352,20 @@ def build_menu(sub=False):
 
     autostart_lab = "开机自启（当前：%s）" % ("已开启" if autostart_state() else "已关闭")
 
+    def quit_app():
+        """2026-12-28 用户令「点关闭=藏后台」配套：Mac 唯一真退出入口
+        （Windows 有托盘右键「退出」，不加此项行为零变化）。
+        延迟 import 避免与 appwin_mac 的顶层 from appwin import 循环。"""
+        if sys.platform == "darwin":
+            try:
+                import appwin_mac
+                appwin_mac.request_quit()
+            except Exception as e:
+                try:
+                    _tick("Mac 退出失败：%r" % e)
+                except Exception:
+                    pass
+
     # 子账号（2026-10-08 十次改版）：菜单 = 账号管理 / 显示 / 重新加载页面 / 软件更新 / 退出登录
     # 2026-10-10 加「显示(S)」：字体大小每个用户每台电脑自己调（跟账号无关、不上云）
     if sub:
@@ -437,6 +451,10 @@ def build_menu(sub=False):
         from webview.menu import MenuAction as _MenuAction_cls
         result = [Menu(it.title, [it]) if isinstance(it, _MenuAction_cls) else it
                   for it in result]
+        # 2026-12-28：Mac 点红点=藏后台（appwin_mac closing 拦截），真退出口子放菜单；
+        # Windows 有托盘右键「退出」，不加此项、行为零变化。
+        if sys.platform == "darwin":
+            result.append(Menu("退出", [MenuAction("退出型号查询", quit_app)]))
     return result
 
 

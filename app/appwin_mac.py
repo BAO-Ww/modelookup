@@ -4,10 +4,10 @@
 跨平台部分（原生菜单 / 云端跟随线程 / 用友告警轮询 / xlsx 跟随）直接复用 appwin。
 
 与 Windows 版的行为差异（有意为之，Mac 惯例）：
-  · 关窗 = 真退出（无托盘收起；Dock 常驻由系统负责）
+  · 点红点/⌘W/⌘Q = 藏后台继续跑（2026-12-28 用户令，跟 Windows 托盘同款行为）；
+    真退出走原生菜单「退出」（request_quit）；唤回 = 点 Dock 图标（单实例 activate_existing）
   · 开机自启走 LaunchAgent（~/Library/LaunchAgents），不是注册表
   · WKWebView 不支持 REMOTE_DEBUGGING_PORT，调试口子省略
-  · Ctrl+W 收起的 js_api 桥保留（hide 到 Dock，点 Dock 图标/再启动可唤回）
 依赖方向：appwin_mac 在 updater/cloud 之上（被 main 按平台分发调用）。
 """
 import os
@@ -32,6 +32,27 @@ from state import _tick, set_state
 from updater import do_update, xinsheng_follower, xlsx_follower
 
 _PLIST_LABEL = "cn.baozang.modelookup"
+
+
+# ------------------------------------------------------------------ 真·退出（2026-12-28 用户令「点关闭=藏后台」配套）
+
+_QUIT = {"v": False}        # 真·退出标志：原生菜单「退出」才置 True，closing 拦截器见标放行
+
+def request_quit():
+    """真退出入口（原生菜单「退出」，Windows 托盘退出对位）：置放行标后走 cocoa
+    标准退出——closing 拦截器见标不再藏窗口，应用正常终止。
+    更新器 os._exit(0) 硬退不经此路，自动更新重启不受拦截影响。"""
+    _QUIT["v"] = True
+    try:
+        from AppKit import NSApp
+        from PyObjCTools import AppHelper
+        AppHelper.callAfter(NSApp.terminate_, None)
+    except Exception:
+        try:
+            import AppKit
+            AppKit.NSApp().terminate_(None)
+        except Exception:
+            os._exit(0)
 
 
 # ------------------------------------------------------------------ 屏幕/窗口
@@ -259,6 +280,25 @@ def run_app(httpd, port, startup_xlsx=None):
         js_api=_JsBridge(),
     )
     _tick("主窗口对象建好（cocoa/WKWebView）")
+    # 2026-12-28 用户令「点关闭时隐藏窗口，在后台运行而不是整个关闭」：
+    # 红点 / ⌘W / ⌘Q 一律拦下 → 藏后台（跟 Windows 托盘同款行为），后台线程照跑；
+    # 真退出走原生菜单「退出」（request_quit 置放行标后标准 terminate；
+    # 更新器 os._exit(0) 硬退不经窗口关闭，自动更新重启不受影响）。
+    # 唤回：点 Dock 图标再次启动 → 单实例 activate_existing → /api/focus（restore+show）。
+    def _on_closing():
+        if _QUIT["v"]:
+            return True                       # 真退出：放行
+        try:
+            winref.MAIN_WIN.hide()
+        except Exception:
+            pass
+        return False                          # 平时：藏后台，不关
+
+    try:
+        winref.MAIN_WIN.events.closing += _on_closing
+        _tick("已挂关闭拦截：点红点=藏后台，真退出走菜单「退出」")
+    except Exception as e:
+        _tick("Mac 关闭拦截装不上（点红点=退出，不影响使用）：%r" % e)
     # 登录窗口：先建好藏着（同 Windows 版，创建必须发生在 start() 之前）
     winref.LOGIN_WIN = webview.create_window(
         "登录金山文档 · 扫码后不用点任何按钮",
