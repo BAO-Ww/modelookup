@@ -37,6 +37,7 @@ _PLIST_LABEL = "cn.baozang.modelookup"
 # ------------------------------------------------------------------ 真·退出（2026-12-28 用户令「点关闭=藏后台」配套）
 
 _QUIT = {"v": False}        # 真·退出标志：原生菜单「退出」才置 True，closing 拦截器见标放行
+_HIDDEN = {"v": False}      # 主窗口是否处于藏后台状态（closing 拦截置位，唤回清零）
 
 def request_quit():
     """真退出入口（原生菜单「退出」，Windows 托盘退出对位）：置放行标后走 cocoa
@@ -53,6 +54,51 @@ def request_quit():
             AppKit.NSApp().terminate_(None)
         except Exception:
             os._exit(0)
+
+
+# ------------------------------------------------------------------ Dock 图标/⌘Tab 唤回（v3.0.183）
+
+def _install_dock_reopen():
+    """修 v3.0.182「点红点藏后台后，点 Dock 图标叫不回窗口」：
+    App 已在跑时点 Dock 图标，macOS 不会起新进程（单实例 activate_existing 的
+    「再启动」链路根本触发不到），而是给 AppDelegate 发
+    applicationShouldHandleReopen:hasVisibleWindows: —— pywebview 6.2.1 的
+    AppDelegate 只实现了 terminate/SecureRestorableState，reopen 没人接；
+    窗口又是 orderOut 藏的（非最小化，Dock 无缩略窗），结果点 Dock 毫无反应。
+    这里用 objc.classAddMethod 给 pywebview 共享 AppDelegate 类补两个方法
+    （类级生效，对已建实例同样有效；不动 pywebview 本体，零新依赖）：
+      · applicationShouldHandleReopen:hasVisibleWindows: —— 点 Dock 图标；
+      · applicationDidBecomeActive: —— ⌘Tab 等其他激活路径兜底（不发 reopen）。
+    都只在「窗口确实藏了且非真退出」时 show()；装不上只落日志不影响使用，
+    应急可用浏览器开 http://127.0.0.1:端口/api/focus 唤回。"""
+    try:
+        import objc
+        from webview.platforms import cocoa as _cocoa
+
+        def _maybe_show():
+            if _QUIT["v"] or not _HIDDEN["v"]:
+                return
+            try:
+                winref.MAIN_WIN.show()
+                _HIDDEN["v"] = False
+                _tick("Dock/激活唤回：主窗口已恢复显示")
+            except Exception as e:
+                _tick("Dock 唤回 show 失败：%r" % e)
+
+        def _on_reopen(_self, _app, _has_visible):
+            _maybe_show()
+            return True
+
+        def _on_active(_self, _note):
+            _maybe_show()
+
+        cls = _cocoa.BrowserView.AppDelegate
+        # ⚠ pyobjc classAddMethod 的选择器必须是 bytes（传 str 会 TypeError）
+        objc.classAddMethod(cls, b"applicationShouldHandleReopen:hasVisibleWindows:", _on_reopen)
+        objc.classAddMethod(cls, b"applicationDidBecomeActive:", _on_active)
+        _tick("Dock 唤回钩子已装（reopen + didBecomeActive）")
+    except Exception as e:
+        _tick("Dock 唤回钩子装不上（点 Dock 叫不回时应急：浏览器开 http://127.0.0.1:端口/api/focus）：%r" % e)
 
 
 # ------------------------------------------------------------------ 屏幕/窗口
@@ -290,6 +336,7 @@ def run_app(httpd, port, startup_xlsx=None):
             return True                       # 真退出：放行
         try:
             winref.MAIN_WIN.hide()
+            _HIDDEN["v"] = True                # v3.0.183：记藏后台态，Dock/激活唤回用
         except Exception:
             pass
         return False                          # 平时：藏后台，不关
@@ -368,6 +415,7 @@ def run_app(httpd, port, startup_xlsx=None):
 
     def after_start():
         _tick("webview.start() 的 GUI 循环已起来（cocoa）")
+        _install_dock_reopen()                # v3.0.183：Dock 图标/⌘Tab 唤回钩子
         state.LOG.append(lambda m: print("[%s] %s" % (APP_NAME, m)))
         threading.Thread(target=_make_file_log(), daemon=True).start()   # 日志泵 → app.log
         threading.Thread(target=_geo_saver, daemon=True).start()         # 窗口尺寸记忆落盘
