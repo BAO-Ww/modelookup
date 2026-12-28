@@ -268,9 +268,10 @@ def yy_finish(recs, log):
                                            # VLOOKUP #N/A（JSQ30-16WM7DPTGU1 实锤），用友行里有真
                                            # 编码跟型号同行 —— 聚一份映射给 payload 重建时补缺）
     for r0 in recs:
-        # 2026-11-05 仓库黑名单：整行剔除（型号桶/编码桶都不进，q/a/wt/whs 全干净）
-        if wh_excluded(r0.get(YY_K_WH)):
-            continue
+        # 2026-11-05 仓库黑名单：原「整行剔除」→ 2026-12-28 用户令「只要有货的全部显示，
+        # 注明哪个仓能用哪个不能用」：黑名单仓保留进 whs 明细打 x:1 标（前端灰牌「不外卖」），
+        # 但 q/a/wt 合计仍只算非黑名单仓——不外卖的货不算可卖（与 .github/scripts/yy_cloud_pull.py 同口径）
+        _xrow = 1 if wh_excluded(r0.get(YY_K_WH)) else 0
         mo = norm_model(r0.get(YY_K_MODEL))
         if not mo:
             continue
@@ -293,18 +294,15 @@ def yy_finish(recs, log):
                 mo_c = core_of(r0.get(YY_K_MODEL))
                 if mo_c and mo_c in T_MO:
                     key = mo_c
-        a = agg.setdefault(key, {"q": 0.0, "a": 0.0, "wt": {}, "whs": {}})
         try:
-            a["q"] += float(r0.get(YY_K_QTY) or 0)
+            _qty = float(r0.get(YY_K_QTY) or 0)
         except (TypeError, ValueError):
-            pass
+            _qty = 0.0
         try:
             av = float(f_avail(r0) or 0)
         except (TypeError, ValueError):
             av = 0.0
-        a["a"] += av
         wt = str(r0.get(YY_K_WHTYPE) or "").strip() or "其他仓"
-        a["wt"][wt] = round(a["wt"].get(wt, 0.0) + av, 2)
         wname = str(r0.get(YY_K_WH) or "").strip() or "未知仓"
         # 2026-11-21 用户令：皓群货盘的价格跟「组织」走（组织=广州皓群电器有限公司的仓才算
         # 皓群的货）——组织名随仓一起进 whs 明细（键带 org，条目落 "o" 字段）。
@@ -312,18 +310,30 @@ def yy_finish(recs, log):
         # ⚠ 手抄镜像：.github/scripts/yy_cloud_pull.py 的 aggregate 必须同步同款。
         org = str(r0.get("org_name") or "").strip()
         k2 = (wname, wt, org)
-        a["whs"][k2] = round(a["whs"].get(k2, 0.0) + av, 2)
+        a = agg.setdefault(key, {"q": 0.0, "a": 0.0, "wt": {}, "whs": {}, "whsq": {}, "xwhs": {}, "xwhsq": {}})
+        if _xrow:
+            # 不外卖仓：只进明细（x:1 标），不进 q/a/wt 可卖口径
+            a["xwhs"][k2] = round(a["xwhs"].get(k2, 0.0) + av, 2)
+            a["xwhsq"][k2] = round(a["xwhsq"].get(k2, 0.0) + _qty, 2)
+        else:
+            a["q"] += _qty
+            a["a"] += av
+            a["wt"][wt] = round(a["wt"].get(wt, 0.0) + av, 2)
+            a["whs"][k2] = round(a["whs"].get(k2, 0.0) + av, 2)
+            a["whsq"][k2] = round(a["whsq"].get(k2, 0.0) + _qty, 2)
         # 编码维度并行聚一份（同一行既进型号桶也进编码桶；productsku_cCode=YS物料编码同源）
         code = norm_model(f_code(r0))
         if code and not code.startswith("#"):          # 排除 #N/A 脏值
-            ac = agg_code.setdefault(code, {"q": 0.0, "a": 0.0, "wt": {}, "whs": {}})
-            try:
-                ac["q"] += float(r0.get(YY_K_QTY) or 0)
-            except (TypeError, ValueError):
-                pass
-            ac["a"] += av
-            ac["wt"][wt] = round(ac["wt"].get(wt, 0.0) + av, 2)
-            ac["whs"][k2] = round(ac["whs"].get(k2, 0.0) + av, 2)
+            ac = agg_code.setdefault(code, {"q": 0.0, "a": 0.0, "wt": {}, "whs": {}, "whsq": {}, "xwhs": {}, "xwhsq": {}})
+            if _xrow:
+                ac["xwhs"][k2] = round(ac["xwhs"].get(k2, 0.0) + av, 2)
+                ac["xwhsq"][k2] = round(ac["xwhsq"].get(k2, 0.0) + _qty, 2)
+            else:
+                ac["q"] += _qty
+                ac["a"] += av
+                ac["wt"][wt] = round(ac["wt"].get(wt, 0.0) + av, 2)
+                ac["whs"][k2] = round(ac["whs"].get(k2, 0.0) + av, 2)
+                ac["whsq"][k2] = round(ac["whsq"].get(k2, 0.0) + _qty, 2)
         # 型号→编码/物料名称对码（同 key 多行取第一个非空干净值）
         _cc = str(f_code(r0) or "").strip()
         _sn = str(f_skuname(r0) or "").strip()
@@ -334,17 +344,28 @@ def yy_finish(recs, log):
             if _sn and not _sn.startswith("#") and not m2.get("n"):
                 m2["n"] = _sn
 
-    # whs: {(仓名, 类型, 组织): 数量} → 排序列表 [{w, t, n, o}]（数量多的在前）
+    # whs: {(仓名, 类型, 组织): 可用} → 排序列表 [{w, t, n, o, q, x?}]（可用多的在前；
+    # q=该仓现存量，2026-12-28 用户令「注明能用不能用」：现存>可用 的仓前端标「锁出」；
+    # 不外卖仓（xwhs 桶）追加 x:1 标，前端灰牌「不外卖」；q/a/wt 合计不含它们。
+    # ⚠ 手抄镜像：.github/scripts/yy_cloud_pull.py 的 _whs_rows 必须同步同款）
+    def _whs_rows(a):
+        lst = []
+        for k, v in a["whs"].items():
+            lst.append({"w": k[0], "t": k[1], "n": round(v, 2),
+                        "o": (k[2] if len(k) > 2 else ""),
+                        "q": round(a.get("whsq", {}).get(k, 0.0), 2)})
+        for k, v in a.get("xwhs", {}).items():
+            lst.append({"w": k[0], "t": k[1], "n": round(v, 2),
+                        "o": (k[2] if len(k) > 2 else ""),
+                        "q": round(a.get("xwhsq", {}).get(k, 0.0), 2), "x": 1})
+        lst.sort(key=lambda r: (-r["n"], r["w"]))
+        for h in ("whsq", "xwhs", "xwhsq"):
+            a.pop(h, None)
+        return lst
     for a in agg.values():
-        lst = [{"w": k[0], "t": k[1], "n": v, "o": (k[2] if len(k) > 2 else "")}
-               for k, v in a["whs"].items()]
-        lst.sort(key=lambda x: (-x["n"], x["w"]))
-        a["whs"] = lst
+        a["whs"] = _whs_rows(a)
     for a in agg_code.values():
-        lst = [{"w": k[0], "t": k[1], "n": v, "o": (k[2] if len(k) > 2 else "")}
-               for k, v in a["whs"].items()]
-        lst.sort(key=lambda x: (-x["n"], x["w"]))
-        a["whs"] = lst
+        a["whs"] = _whs_rows(a)
 
     # 命中统计：跟当前表里的型号对一下
     hit = 0

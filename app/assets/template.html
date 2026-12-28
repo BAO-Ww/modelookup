@@ -832,11 +832,13 @@ function showYyAlert(msg){
    STOCK = { 型号norm: { q:现存量, a:可用量, wt:{仓库类型:可用量} } }，键与 norm() 同一套归一 */
 var STOCKDATA = null;
 /* 仓库黑名单：「东莞事业部统仓统配（东莞）ZP仓」（2026-11-05）、
-   「内部福利仓」（2026-11-16）不要、不算进库存（全部型号）。
-   后端 yy_agg / CI yy_cloud_pull 已同口径整行剔除；
-   这里再洗一遍**旧缓存**（上次拉库存还带着该仓），改版立即生效不用等重拉。
-   注意只重算 a/wt/whs——q（现存合计）没按仓拆、洗不了，短暂偏大，
-   下一轮拉库存后端过滤后自动归正。故意不用「ZP仓」做关键词（不能误伤分销统仓统配ZP仓）。 */
+   「内部福利仓」（2026-11-16）不外卖、不算进可卖数量（全部型号）。
+   2026-12-28 用户令「只要有货的全部显示出来，注明哪个仓能用哪个不能用」：
+   后端不再整行剔除——黑名单仓带 x:1 标进 whs 明细，前端灰牌标「不外卖」，
+   但清理数量/汇总/发布可卖仍只算非黑名单仓（不外卖的货不算可卖）。
+   这里只洗旧缓存（后端没打 x 标的老快照）：按仓名补打 x 标，再把 a/wt 拨正
+   （q 现存合计旧快照没按仓拆，短暂偏大，下一轮拉库存自动归正）。
+   故意不用「ZP仓」做关键词（不能误伤分销统仓统配ZP仓）。 */
 var WH_EXCLUDE = ['东莞事业部统仓统配', '内部福利仓'];
 function whExcluded(w){
   var s = String(w || '');
@@ -850,18 +852,24 @@ function scrubStock(sd){
     var b = bs[bi]; if (!b) continue;
     for (var k in b){
       var a = b[k]; if (!a || !a.whs || !a.whs.length) continue;
-      var keep = [];
-      for (var i = 0; i < a.whs.length; i++){ if (!whExcluded(a.whs[i].w)) keep.push(a.whs[i]); }
-      if (keep.length === a.whs.length) continue;          // 没命中黑名单，不动
-      a.whs = keep;
-      var wt = {}, sum = 0;
-      for (var j = 0; j < keep.length; j++){
-        var t = keep[j].t || '其他仓';
-        wt[t] = Math.round(((wt[t] || 0) + keep[j].n) * 100) / 100;
-        sum += keep[j].n;
+      var need = false;
+      for (var i = 0; i < a.whs.length; i++){
+        var e = a.whs[i]; if (!e) continue;
+        if (!e.x && whExcluded(e.w)){ e.x = 1; need = true; }   // 旧快照补打标
+        else if (e.x) need = true;
+      }
+      if (!need) continue;                                     // 全干净，不动
+      var wt = {}, sum = 0, sumq = 0;
+      for (var j = 0; j < a.whs.length; j++){
+        var e2 = a.whs[j]; if (!e2 || e2.x) continue;          // 不外卖仓不进合计
+        var t = e2.t || '其他仓';
+        wt[t] = Math.round(((wt[t] || 0) + e2.n) * 100) / 100;
+        sum += e2.n;
+        sumq += (+e2.q || 0);
       }
       a.wt = wt;
       a.a = Math.round(sum * 100) / 100;
+      a.q = Math.round(sumq * 100) / 100;
     }
   }
 }
@@ -933,6 +941,19 @@ function hqLeftOf(live, ty){
   }
   return any ? n : null;
 }
+/* v3.0.181 可卖合计（2026-12-28 用户令「只要有货的全部显示出来，注明哪个仓能用哪个不能用」）：
+   = 非黑名单（内部福利仓/统仓统配不外卖）且非皓群组织（皓群的货不是我的货，
+   12-14 用户令保留）仓的可用合计。清理数量显示用；发布可卖角标（pubLeftOf）口径不动。
+   原「皓群货源卡清理数量直接跟皓群量」的口径并入这里：皓群仓不算数，其余仓有货就显示。 */
+function sellableOf(live){
+  var ws = (live && live.whs) || [], n = 0;
+  for (var i = 0; i < ws.length; i++){
+    var e = ws[i]; if (!e || e.x) continue;
+    if (e.o ? String(e.o).indexOf(HQ_ORG) >= 0 : String(e.w || '').indexOf('皓群') >= 0) continue;
+    n += (+e.n || 0);
+  }
+  return Math.round(n * 100) / 100;
+}
 /* 皓群行级有货（旧快照分不出组织时的兜底，跟卡片 _hpHasStock 同款） */
 function _hqRowHasStock(live){
   var ws = (live && live.whs) || [];
@@ -968,12 +989,13 @@ function isLsCard(it){
 function lsStockSplit(live){
   var r = { ly: [], hq: [], other: [] };
   if (!live || !live.whs || !live.whs.length) return r;
-  live.whs.forEach(function(x){
-    var o = String(x && x.o || ''), w = String(x && x.w || '');
-    if (o.indexOf(LY_ORG) >= 0) r.ly.push(x);
-    else if (o.indexOf(HQ_ORG) >= 0 || (!o && w.indexOf('皓群') >= 0)) r.hq.push(x);
-    else if (!o) r.ly.push(x);
-    else r.other.push(x);
+  live.whs.forEach(function(e){
+    if (!e || e.x) return;   /* v3.0.181：不外卖仓（黑名单）不进发布可卖口径 */
+    var o = String(e.o || ''), w = String(e.w || '');
+    if (o.indexOf(LY_ORG) >= 0) r.ly.push(e);
+    else if (o.indexOf(HQ_ORG) >= 0 || (!o && w.indexOf('皓群') >= 0)) r.hq.push(e);
+    else if (!o) r.ly.push(e);
+    else r.other.push(e);
   });
   return r;
 }
@@ -1039,7 +1061,7 @@ function openStockTrace(code, mo){
   if (!live) return;
   var viaCode = !!(code && STOCKDATA.sbc && norm(code) && STOCKDATA.sbc[norm(code)]);
   var rows = (live.whs || []).map(function(x){
-    return '<tr><td style="padding:2px 4px 2px 0">' + esc(x.w) + '</td><td style="padding:2px 6px;color:#7b8494">' + esc(x.t || '') + '</td><td style="text-align:right"><b>' + Math.round(x.n) + '</b></td></tr>';
+    return '<tr><td style="padding:2px 4px 2px 0">' + esc(x.w) + (x.x ? '<span style="color:#98a1b0">（不外卖）</span>' : '') + '</td><td style="padding:2px 6px;color:#7b8494">' + esc(x.t || '') + '</td><td style="text-align:right"><b>' + Math.round(x.n) + '</b>' + ((+(x.q || 0) || 0) > (+(x.n || 0) || 0) ? '<span style="color:#98a1b0">/现存' + Math.round(x.q) + '</span>' : '') + '</td></tr>';
   }).join('');
   var ov = document.createElement('div');
   ov.id = 'stktrace';
@@ -4105,11 +4127,11 @@ function renderItem(it){
       qn = (isNum(it.lq) ? it.lq : (isNum(it.sq) ? it.sq : null));
     }
     else if (live && isNum(live.a)){
-      qn = Math.round(live.a);
-      if (hqOnlyCard(it)){                     /* 2026-12-14 用户令：皓群货源卡的库存按皓群的用友 */
-        var _hqn = hqLeftOf(live, null);
-        if (_hqn != null) qn = Math.round(_hqn);
-      }
+      /* v3.0.181（2026-12-28 用户令）：清理数量 = 可卖合计 sellableOf——
+         非黑名单、非皓群组织仓的可用之和。CG S10TGWAU1 实锤：货源挂皓群但货在
+         隆阳仓（华润1+龙华1 可用），旧口径跟皓群量显示 0 已无库存，货明明在。
+         全仓明细（含福利仓/锁出仓/皓群仓）在「库存」行全量标注显示。 */
+      qn = Math.round(sellableOf(live));
     }
     else if (STOCKDATA && STOCKDATA.stock && Object.keys(STOCKDATA.stock).length){ qn = 0; qnT = ' title="用友实时库存里已经没有这台了（0 台）；下面数字是价格表里的计划清理量，不是库存"'; }
     else qn = (isNum(it.lq) ? it.lq : (isNum(it.sq) ? it.sq : null));
@@ -4260,39 +4282,35 @@ function renderItem(it){
   var liveHTML = '';
   var _scAttr = it.code ? ' data-sc="' + esc(it.code) + '" data-mo="' + esc(it.mo || '') + '"' : '';
   if (live && ((live.whs && live.whs.length) || (live.wt && Object.keys(live.wt).length))){
+    var whs = live.whs || [];
+    /* v3.0.181（2026-12-28 用户令「只要有货的全部显示出来，注明哪个仓能用哪个不能用」）：
+       全部仓一律出牌——可卖仓绿/蓝/黄跟仓型色；不外卖仓（黑名单）灰牌标「不外卖」；
+       可用 0 的仓红牌，现存还被锁出的标「现存N·锁出」；皓群组织仓标「皓群」
+       （皓群的货不是我的货，12-14 用户令保留）；其他组织仓标组织短名。 */
     var LIVE_CLS = { '正品仓': 'ok', '样机仓': 'sky', '次品仓': 'bad',
                      '机壳仓': 'mute', '特价仓': 'warn', '待送仓': 'warn', '待发仓': 'warn' };
-    var whs = live.whs || [];
-    /* 2026-12-08 用户令：滞销/样机卡库存只出隆阳组织的仓；皓群组织的仓单独立牌
-       标「皓群」（皓群还是皓群的），隆顺/二十五号等其他组织不出卡（溯源里可查全量） */
-    var _ls = isLsCard(it) ? lsStockSplit(live) : null;
-    if (_ls && (_ls.ly.length || _ls.hq.length)){
-      var WMAX = 4;
-      var _pool = _ls.ly.concat(_ls.hq);
-      for (var wi = 0; wi < _pool.length && wi < WMAX; wi++){
-        var wx = _pool[wi];
-        var _isHq = wi >= _ls.ly.length;
-        var _tag = _isHq ? ('皓群' + (wx.t ? '·' + wx.t : ''))
-                         : (wx.t || '');
-        liveHTML += '<span class="pill wh' + (LIVE_CLS[wx.t] ? ' ' + LIVE_CLS[wx.t] : '') + '"' + _scAttr + '>'
-                  + esc(wx.w) + (_tag ? '<em>' + esc(_tag) + '</em>' : '') + '<b>' + Math.round(wx.n) + '</b></span> ';
+    var _orgTag = function(e){
+      var o = String(e.o || '');
+      if (o.indexOf(HQ_ORG) >= 0) return '皓群';
+      if (o.indexOf(LY_ORG) >= 0 || !o) return '';
+      return o.replace(/^深圳市?/, '').replace(/电器有限公司$/, '').replace(/有限公司$/, '') || '其他';
+    };
+    var WMAX = 8;
+    for (var wi = 0; wi < whs.length && wi < WMAX; wi++){
+      var wx = whs[wi];
+      var _cls = wx.x ? ' mute' : (LIVE_CLS[wx.t] ? ' ' + LIVE_CLS[wx.t] : '');
+      var _tag = wx.x ? '不外卖' : _orgTag(wx);
+      if (!wx.x && !(+wx.n > 0)){
+        _cls = ' bad';
+        if (+((wx.q || 0)) > 0) _tag = '现存' + Math.round(wx.q) + '·锁出';
       }
-      if (_pool.length > WMAX){
-        liveHTML += '<span class="pill whmore"' + _scAttr + '>等 ' + _pool.length + ' 个仓</span>';
-      }
-    } else if (whs.length){  /* 2026-12-09 用户令：隆阳/皓群零命中也要出仓名——「正品仓 4」看不出是哪个仓不行 */
-      /* 2026-11-21 用户令「这样显示我不好看」：原生 title 气泡换行被吞，去掉——
-         悬浮明细走自绘悬浮卡（document 层，openStockTrace 下方），点击仍弹溯源大表 */
-      var WMAX = 4;
-      for (var wi = 0; wi < whs.length && wi < WMAX; wi++){
-        var wx = whs[wi];
-        liveHTML += '<span class="pill wh' + (LIVE_CLS[wx.t] ? ' ' + LIVE_CLS[wx.t] : '') + '"' + _scAttr + '>'
-                  + esc(wx.w) + (wx.t ? '<em>' + esc(wx.t) + '</em>' : '') + '<b>' + Math.round(wx.n) + '</b></span> ';
-      }
-      if (whs.length > WMAX){
-        liveHTML += '<span class="pill whmore"' + _scAttr + '>等 ' + whs.length + ' 个仓</span>';
-      }
-    } else {
+      liveHTML += '<span class="pill wh' + _cls + '"' + _scAttr + '>'
+                + esc(wx.w) + (_tag ? '<em>' + esc(_tag) + '</em>' : '') + '<b>' + Math.round(wx.n) + '</b></span> ';
+    }
+    if (whs.length > WMAX){
+      liveHTML += '<span class="pill whmore"' + _scAttr + '>等 ' + whs.length + ' 个仓</span>';
+    }
+    if (!whs.length && live.wt && Object.keys(live.wt).length){
       /* 老缓存（stock_live.json 里还没有仓名明细）→ 退回按仓库类型显示 */
       var parts = [];
       for (var lk in live.wt){ parts.push(lk + ' ' + Math.round(live.wt[lk])); }
@@ -4373,6 +4391,11 @@ function renderItem(it){
       sumHTML += '<span class="pill sum' + (scls ? ' ' + scls : '') + '" title="' + esc(sumFull) + '">'
                + esc(sk) + ' ' + Math.round(live.wt[sk]) + ' 台</span> ';
     }
+    /* v3.0.181（2026-12-28 用户令）：不外卖仓（内部福利仓/统仓统配）灰牌单独亮出来，
+       数字看得见但不计入清理数量/可卖 */
+    var _xsum = 0;
+    (live.whs || []).forEach(function(e){ if (e && e.x) _xsum += (+e.n || 0); });
+    if (_xsum > 0) sumHTML += '<span class="pill sum mute" title="内部福利仓/统仓统配等黑名单仓的货，不外卖，不计入清理数量">不外卖仓 ' + Math.round(_xsum) + ' 台</span> ';
   }
   /* 2026-11-21 用户令「没库存的搜索要能看见」：浏览隐藏的卡（无货无价/有货无价/有价无货，
      2026-10-24 三无规则只在浏览列表里藏）打一枚灰牌标明——搜索结果里见到它就知道是
