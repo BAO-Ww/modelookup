@@ -69,6 +69,10 @@ a = Analysis(
     # numpy 已随 OCR 栈砍掉（2026-12-25），不再打进包
     excludes=["scipy", "pandas", "matplotlib",
               "numpy", "cv2", "shapely", "pyclipper",
+              # v3.0.180 瘦身实补刀：12-25 砍 OCR 栈只停了依赖安装，懒加载 import 仍被
+              # 字节码扫描跟进包（onnxruntime 75MB + rapidocr 全家）；layout 是 pymupdf
+              # 自带的 AI 版面 ONNX 模型（49MB），代码只用 core 转图，本机实测 excludes 拦得住
+              "rapidocr_onnxruntime", "onnxruntime", "pymupdf.layout",
               "PyQt5", "PyQt6", "PySide2", "PySide6", "IPython", "pytest",
               "setuptools", "pkg_resources", "wheel",
               "tkinter", "unittest", "pydoc_data",
