@@ -101,6 +101,33 @@ def _install_dock_reopen():
         _tick("Dock 唤回钩子装不上（点 Dock 叫不回时应急：浏览器开 http://127.0.0.1:端口/api/focus）：%r" % e)
 
 
+def _install_quit_fix():
+    """修 v3.0.183「后台退不出去」（2026-12-30 用户令）：183 只把真退出留在应用内
+    菜单「退出」一项——⌘Q / Dock 右键「退出」走的 applicationShouldTerminate_ 里
+    pywebview 逐窗 should_close，被 closing 拦截器拦成藏后台，窗口看不见时
+    系统级退出全死锁，只能强杀。这里给共享 AppDelegate 换上子类委托：
+    任何系统级退出请求（⌘Q / Dock 右键退出 / 菜单退出）先置 _QUIT 放行标
+    再走 pywebview 原判定 → 全部真退出；点红点仍是藏后台（windowShouldClose
+    路径不经 terminate，不受影响）。换不上就落日志，行为同 183。"""
+    try:
+        import objc
+        from AppKit import NSApp
+        from webview.platforms import cocoa as _cocoa
+        _Base = _cocoa.BrowserView.AppDelegate
+
+        class _MLAppDelegate(_Base):
+            def applicationShouldTerminate_(self, app):
+                _QUIT["v"] = True        # 系统级退出请求 = 用户要真退，放行
+                return objc.super(_MLAppDelegate, self).applicationShouldTerminate_(app)
+
+        app = NSApp()
+        if app is not None and app.delegate() is not None:
+            app.setDelegate_(_MLAppDelegate.alloc().init())
+            _tick("退出钩子已装（⌘Q/Dock右键退出/菜单退出=真退，红点=藏后台）")
+    except Exception as e:
+        _tick("退出钩子装不上（真退出仍只有菜单「退出」一项）：%r" % e)
+
+
 # ------------------------------------------------------------------ 屏幕/窗口
 
 def work_area():
@@ -416,6 +443,7 @@ def run_app(httpd, port, startup_xlsx=None):
     def after_start():
         _tick("webview.start() 的 GUI 循环已起来（cocoa）")
         _install_dock_reopen()                # v3.0.183：Dock 图标/⌘Tab 唤回钩子
+        _install_quit_fix()                   # v3.0.184：⌘Q/Dock 退出=真退（修后台退不出去）
         state.LOG.append(lambda m: print("[%s] %s" % (APP_NAME, m)))
         threading.Thread(target=_make_file_log(), daemon=True).start()   # 日志泵 → app.log
         threading.Thread(target=_geo_saver, daemon=True).start()         # 窗口尺寸记忆落盘
