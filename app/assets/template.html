@@ -1088,6 +1088,17 @@ document.addEventListener('click', function(e){
   var p = e.target.closest ? e.target.closest('span.pill.wh[data-sc], span.pill.whmore[data-sc]') : null;
   if (p) openStockTrace(p.getAttribute('data-sc'), p.getAttribute('data-mo'));
 });
+/* v3.0.185：不外卖折叠签开合（口令「不能卖的折叠起来」）。展开后里面灰牌
+   带 data-sc，点它走原溯源委托；折叠签自身无 data-sc 不弹溯源。 */
+document.addEventListener('click', function(e){
+  var f = e.target.closest ? e.target.closest('span.pill.wh[data-fold]') : null;
+  if (!f) return;
+  var wrap = f.nextSibling;
+  if (!wrap || wrap.nodeType !== 1 || wrap.className !== 'whxwrap') return;
+  var open = wrap.style.display !== 'none';
+  wrap.style.display = open ? 'none' : 'inline';
+  f.innerHTML = (open ? '▸ ' : '▾ ') + esc(f.getAttribute('data-label') || '');
+});
 /* 库存 pill 悬浮卡（2026-11-21 用户令「这样显示我不好看」）：原生 title 气泡在 WebView2
    里换行被吞、仓库名挤成一坨。换自绘悬浮卡——仓库名一行一个、类型染色小签、数量右对齐，
    跟着 pill 定位不遮字；点击仍然弹「库存溯源」大表（openStockTrace，口径不变）。 */
@@ -4483,20 +4494,41 @@ function renderItem(it){
       if (o.indexOf(LY_ORG) >= 0 || !o) return '';
       return o.replace(/^深圳市?/, '').replace(/电器有限公司$/, '').replace(/有限公司$/, '') || '其他';
     };
+    /* v3.0.185（2026-12-30 用户令「不能卖的折叠起来」）：可卖仓照旧出牌，
+       不外卖仓（x 标）不再占排面——收成一枚折叠签「▸ 不外卖 N仓·M台」，
+       点开展开原灰牌（带 data-sc，溯源/悬浮卡口径不变），再点收起。
+       可卖为 0 的红牌「现存N·锁出」仍亮着（是真货被锁，不是账面仓）。 */
+    var _sell = [], _hold = [];
+    for (var wi = 0; wi < whs.length; wi++){
+      var _e = whs[wi];
+      if (_e && _e.x) _hold.push(_e); else _sell.push(_e);
+    }
     var WMAX = 8;
-    for (var wi = 0; wi < whs.length && wi < WMAX; wi++){
-      var wx = whs[wi];
-      var _cls = wx.x ? ' mute' : (LIVE_CLS[wx.t] ? ' ' + LIVE_CLS[wx.t] : '');
-      var _tag = wx.x ? '不外卖' : _orgTag(wx);
-      if (!wx.x && !(+wx.n > 0)){
+    for (var wi = 0; wi < _sell.length && wi < WMAX; wi++){
+      var wx = _sell[wi];
+      var _cls = (LIVE_CLS[wx.t] ? ' ' + LIVE_CLS[wx.t] : '');
+      var _tag = _orgTag(wx);
+      if (!(+wx.n > 0)){
         _cls = ' bad';
         if (+((wx.q || 0)) > 0) _tag = '现存' + Math.round(wx.q) + '·锁出';
       }
       liveHTML += '<span class="pill wh' + _cls + '"' + _scAttr + '>'
                 + esc(wx.w) + (_tag ? '<em>' + esc(_tag) + '</em>' : '') + '<b>' + Math.round(wx.n) + '</b></span> ';
     }
-    if (whs.length > WMAX){
-      liveHTML += '<span class="pill whmore"' + _scAttr + '>等 ' + whs.length + ' 个仓</span>';
+    if (_sell.length > WMAX){
+      liveHTML += '<span class="pill whmore"' + _scAttr + '>等 ' + _sell.length + ' 个仓</span>';
+    }
+    if (_hold.length){
+      var _htot = 0;
+      for (var hi = 0; hi < _hold.length; hi++) _htot += (+_hold[hi].n || 0);
+      liveHTML += '<span class="pill wh fold" data-fold="1" data-label="不外卖 ' + _hold.length + '仓·' + Math.round(_htot) + '台" style="cursor:pointer">▸ ' + esc('不外卖 ' + _hold.length + '仓·' + Math.round(_htot) + '台') + '</span>'
+                + '<span class="whxwrap" style="display:none">';
+      for (var hi = 0; hi < _hold.length; hi++){
+        var wx = _hold[hi];
+        liveHTML += '<span class="pill wh mute"' + _scAttr + '>'
+                  + esc(wx.w) + '<em>不外卖</em><b>' + Math.round(wx.n) + '</b></span> ';
+      }
+      liveHTML += '</span>';
     }
     if (!whs.length && live.wt && Object.keys(live.wt).length){
       /* 老缓存（stock_live.json 里还没有仓名明细）→ 退回按仓库类型显示 */
